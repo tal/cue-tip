@@ -11,6 +11,10 @@
     <BuildableProductRunnable runnableDebuggingMode="0">
       <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A00000000000000000000005" BuildableName="cue-tip.app" BlueprintName="cue-tip" ReferencedContainer="container:CueTip.xcodeproj"/>
     </BuildableProductRunnable>
+    <EnvironmentVariables>
+      <EnvironmentVariable key="CUETIP_BACKEND_ENV_FILE" value="$(PROJECT_DIR)/.env" isEnabled="YES"/>
+      <EnvironmentVariable key="CUETIP_OPEN_WINDOW_AT_LAUNCH" value="1" isEnabled="NO"/>
+    </EnvironmentVariables>
   </LaunchAction>
   <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES">
     <BuildableProductRunnable runnableDebuggingMode="0">

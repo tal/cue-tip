@@ -1,0 +1,155 @@
+# cue-tip — spec (v1)
+
+Built from `intent.md` plus an interview on 2026-12-09. This document resolves the intent's open questions; where it disagrees with `intent.md`, this spec wins.
+
+## Summary
+
+cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queue of text to listen to. The **yapsody** Claude Code plugin sends each finished turn's last assistant message over a Unix domain socket. cue-tip rewrites it into speakable prose with Claude Haiku as soon as it arrives, and plays it through Inworld TTS when you choose it. The **voices-in-my-head** floating bar highlights each word using Inworld word timestamps.
+
+## Decisions
+
+| Area | Decision |
+|---|---|
+| App shell | Menu bar extra, no Dock icon. The main window opens on demand. |
+| Minimum OS | macOS 14 |
+| Transport | Unix domain socket owned by the app, protected by file permissions |
+| App not running | The hook drops the item silently. It never launches the app or blocks Claude. |
+| Hook payload | The last assistant message from the `Stop` event |
+| Hook packaging | A **yapsody** Claude Code plugin that bundles the `Stop` hook |
+| Same session, new turn | Each turn is a new item, grouped under its session in the sidebar |
+| Rewrite model | Claude Haiku, run when the item is enqueued |
+| Rewrite modes | Per item: **Full** (translate the format, keep all content) or **Summary**. The user switches between them. |
+| Rewrite failure, or still running at Play | Play a rules-based markdown strip of the original and mark the item |
+| API keys | Read from `.env` (`INWORLD_API_KEY`, `ANTHROPIC_API_KEY`) for now. A Settings UI comes later. |
+| Persistence | In memory only. The queue clears on quit. |
+| Auto-play | None in v1. Everything waits in the queue. |
+| Enqueue signal | A short, subtle sound. No notification and no badge. |
+| Other sources | Global hotkey to read the selection, clipboard, and a paste box in the window |
+| Playback controls | Play/pause, skip and stop, global hotkeys, speed control |
+| Voice | Fixed: Sarah, `inworld-tts-2` (no picker in v1) |
+| Word timing | Inworld word timestamps |
+
+## Components
+
+### 1. yapsody (Claude Code plugin)
+
+- Ships as a Claude Code plugin with a `Stop` hook. Subagent stops are not queued.
+- On `Stop`, the hook reads the hook input JSON, takes the last assistant message, and writes one JSON line to the socket.
+- If the socket is missing or the connection is refused, the hook exits 0 at once and prints nothing. It has a hard timeout of about 1 s and never fails the Claude turn.
+
+**Message (one JSON object, newline-terminated):**
+
+```json
+{
+  "version": 1,
+  "source": "claude-code",
+  "session_id": "…",
+  "project_dir": "/Users/…/proj",
+  "transcript_path": "…",
+  "text": "last assistant message",
+  "created_at": "2026-12-09T12:00:00Z"
+}
+```
+
+### 2. Socket server (in the app)
+
+- The socket path is `~/Library/Containers/by.tal.cue-tip/Data/Library/Application Support/CueTip/cuetip.sock` for the sandboxed build. It sits at the same relative path under the user's Library for an unsandboxed dev build. The plugin tries both.
+- The socket file has mode `0600`. Only the user's own processes can connect.
+- The app removes a stale socket on launch and unlinks it on quit.
+- Each connection carries one message. The app validates `version` and rejects payloads over 1 MB.
+- The app replies with `{"status":"queued"}` or `{"status":"rejected","reason":…}`. The hook ignores the reply.
+
+### 3. Queue (in memory)
+
+```swift
+enum ItemSource { case claudeCode, selection, clipboard, paste }
+enum RewriteMode { case full, summary }
+enum RewriteState { case pending, ready, failed }
+enum PlayState { case unplayed, playing, paused, played }
+enum TextVersion { case speakable, original }
+
+struct QueueItem {
+  let id: UUID
+  let source: ItemSource
+  let sessionID: String?      // Claude items only
+  let projectName: String?    // last path component of project_dir
+  let createdAt: Date
+  let original: String
+  var rewrites: [RewriteMode: RewriteResult]  // RewriteResult carries RewriteState and text
+  var selectedMode: RewriteMode   // default .full
+  var playState: PlayState
+}
+```
+
+- The sidebar groups items by session. Each group shows the project name, time and a short preview, newest first. Non-Claude items appear under "Other".
+- The queue holds no state on disk.
+
+### 4. Speakable rewrite
+
+- On enqueue, the app starts the **Full** rewrite with Haiku. **Summary** is generated the first time the user selects it, and the result is cached on the item.
+- **Full:** keep all information. Turn tables, lists, paths and inline code into natural spoken prose. Describe long code blocks instead of reading them.
+- **Summary:** a short spoken summary of the outcome.
+- **Fallback:** if Play is pressed while the rewrite is `pending` or `failed`, play a deterministic markdown strip of the original. The item shows a "fallback" marker.
+- The original text is always kept and can be played via **Original**.
+- The API call runs in the bundled helper, as Inworld calls do today, so the app never holds keys.
+
+### 5. Playback
+
+- Streaming MP3 from Inworld, via the existing `SpeechService` helper and `MP3StreamPlayer`.
+- **Speed control:** about 0.75× to 2×, applied through Inworld `speakingRate` or player rate. Which of the two to use is decided during implementation.
+- **No auto-advance:** playback stops when the item ends.
+- Changing the item, the text version or the rewrite mode cancels the current stream. This is the current behavior.
+- **Global hotkeys (defaults to choose during implementation):**
+
+| Action | Hotkey |
+|---|---|
+| Play/pause | TBD |
+| Skip (stop and mark played) | TBD |
+| Stop | TBD |
+| Read selection | TBD |
+| Read clipboard | TBD |
+| Toggle floating bar | TBD |
+
+### 6. voices-in-my-head (floating bar)
+
+- A non-activating, always-on-top panel (`NSPanel` with `.nonactivatingPanel`) that never takes focus.
+- **It shows when:**
+  - playback starts
+  - the toggle hotkey is pressed
+  - the app is launched again while it is already running
+- It hides when playback ends, unless the user opened it by hotkey or relaunch.
+- It is draggable and remembers its position between launches (in `UserDefaults`, separate from the queue).
+- It highlights the current word using Inworld word timestamps, matched against the text being spoken.
+
+### 7. Other sources
+
+- **Selection hotkey:** reads the selected text from the frontmost app and enqueues it as `.selection`. It then starts playing at once, because the user asked for it explicitly.
+- **Clipboard:** a hotkey and a menu bar item enqueue the clipboard text and play it.
+- **Paste box:** a text field in the main window with an **Add** button.
+- The speakable rewrite applies to every source.
+
+## Principles (from intent)
+
+- **Optional by default:** nothing plays without the user's action, except the explicit "read selection" and "read clipboard" commands.
+- **Never steal focus:** the menu bar app and the non-activating panel never take focus. The hotkeys never activate the window.
+- **Readable, not literal:** the Haiku rewrite does the work, with the rules-based strip as the fallback.
+
+## Risks and open items
+
+| Item | Note |
+|---|---|
+| Sandbox vs. reading the selection | The Accessibility API (`AXUIElement`) is not available to sandboxed apps. Reading the selection may require dropping the sandbox or using a simulated ⌘C plus the pasteboard. Decide before building. |
+| Socket path length | `sun_path` is limited to 104 bytes. The container path is close to that limit for long usernames. A short symlink or `$TMPDIR` may be needed. |
+| Hotkey defaults | Choose the bindings and check them for conflicts. A settings UI may come later. |
+| Speed | Choose between Inworld `speakingRate`, which needs a new request on each change, and local time-stretch, which is instant. |
+| Key UI | A future Settings pane, probably backed by the Keychain, will replace `.env`. |
+| Summary threshold | Summary is on demand only. There is no automatic length threshold in v1. |
+
+## Out of scope for v1
+
+- Auto-play rules
+- A persistent queue or history
+- A voice picker
+- Notifications and badges
+- `SubagentStop` items
+- A Services menu entry

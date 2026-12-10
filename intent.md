@@ -33,13 +33,12 @@ Claude's results land in a terminal you aren't always looking at. cue-tip lets y
 
 ## Status
 
-An AppKit mock project is available in `CueTip.xcodeproj`, with bundle identifier `by.tal.cue-tip`. It has a sample session queue, original/rewritten text views, and playback preview controls. Speech, hooks, live rewriting, and the floating bar are not connected yet.
+An AppKit mock project is available in `CueTip.xcodeproj`, with bundle identifier `by.tal.cue-tip`. It has a sample session queue, original/rewritten text views, and streaming playback through a bundled Swift helper for Inworld TTS. Hooks, live rewriting, and the floating bar are not connected yet.
 
 ## Open questions
 
 - How the hook sends text to the app: URL scheme, local socket or HTTP, or a watched drop folder.
 - What the hook sends: the last assistant message or the whole transcript (`transcript_path`).
-- TTS engine: the built-in system voices (`AVSpeechSynthesizer`, which already reports per-word ranges for highlighting) or a cloud voice.
 - Which LLM rewrites output into speakable prose, and whether it runs before playback or while it plays.
 - Minimum macOS version, and whether the app lives in the menu bar, the Dock, or both.
 - Whether to auto-play some items, e.g. sessions you mark as ones you care about.

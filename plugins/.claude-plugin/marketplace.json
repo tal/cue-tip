@@ -1,0 +1,11 @@
+{
+  "name": "tal-local",
+  "owner": { "name": "Tal Atlas" },
+  "plugins": [
+    {
+      "name": "yapsody",
+      "source": "./yapsody",
+      "description": "Sends each finished Claude Code turn to the cue-tip menu bar app so it can be read aloud."
+    }
+  ]
+}

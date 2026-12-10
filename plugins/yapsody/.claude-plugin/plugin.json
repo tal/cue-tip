@@ -1,0 +1,6 @@
+{
+  "name": "yapsody",
+  "version": "1.0.0",
+  "description": "Sends each finished Claude Code turn to the cue-tip menu bar app so it can be read aloud.",
+  "author": { "name": "Tal Atlas" }
+}
