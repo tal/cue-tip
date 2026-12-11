@@ -76,6 +76,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         speedItem.submenu = speedMenu
         menu.addItem(speedItem)
 
+        let voiceItem = NSMenuItem(title: "Voice", action: nil, keyEquivalent: "")
+        let voiceMenu = NSMenu(title: "Voice")
+        voiceMenu.autoenablesItems = false
+        for voice in Voice.allCases {
+            let item = NSMenuItem(title: voice.displayName, action: #selector(setVoice(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = voice.rawValue
+            item.state = playback.voice == voice ? .on : .off
+            voiceMenu.addItem(item)
+        }
+        voiceItem.submenu = voiceMenu
+        menu.addItem(voiceItem)
+
+        let advanceItem = add(to: menu, "Auto-Advance to Next Response", #selector(toggleAutoAdvance))
+        advanceItem.state = coordinator.autoAdvance == .on ? .on : .off
+        advanceItem.toolTip = "When a response finishes on its own, open the oldest waiting one."
+
         menu.addItem(.separator())
         add(to: menu, "Quit cue-tip", #selector(quit))
     }
@@ -107,6 +124,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func readSelection() { coordinator.readSelection() }
     @objc private func toggleBar() { coordinator.bar.toggle() }
     @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func toggleAutoAdvance() {
+        switch coordinator.autoAdvance {
+        case .on: coordinator.autoAdvance = .off
+        case .off: coordinator.autoAdvance = .on
+        }
+    }
+
+    @objc private func setVoice(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let voice = Voice(rawValue: raw) else { return }
+        coordinator.playback.selectVoice(voice)
+    }
 
     @objc private func setSpeed(_ sender: NSMenuItem) {
         if let value = sender.representedObject as? Float { coordinator.playback.rate = value }

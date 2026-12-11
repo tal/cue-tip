@@ -1,3 +1,4 @@
+import QuartzCore
 import AudioToolbox
 import Foundation
 
@@ -39,6 +40,8 @@ final class MP3StreamPlayer {
     private var finishState: PlayerFinishState = .receiving
     private var lifecycle: PlayerLifecycle = .active
     private var drainNotified = false
+    private var tailTimer: Timer?
+    private var tailClock: (media: TimeInterval, since: CFTimeInterval)?
     private(set) var enqueuedDuration: TimeInterval = 0
     var onDrained: (() -> Void)?
 
@@ -71,6 +74,7 @@ final class MP3StreamPlayer {
     }
 
     deinit {
+        tailTimer?.invalidate()
         if let stream { AudioFileStreamClose(stream) }
         if let queue { AudioQueueDispose(queue, true) }
     }
@@ -90,6 +94,8 @@ final class MP3StreamPlayer {
         guard lifecycle == .active else { return }
         guard startState == .started else { throw SpeechPlaybackError.invalidAudio }
         finishState = .finishing
+        // Push any audio still held by the decoder out to the device.
+        if let queue { AudioQueueFlush(queue) }
         notifyIfDrained()
     }
 
@@ -109,6 +115,8 @@ final class MP3StreamPlayer {
         guard lifecycle == .active else { return }
         lifecycle = .stopped
         onDrained = nil
+        tailTimer?.invalidate()
+        tailTimer = nil
         if let queue { AudioQueueStop(queue, true) }
     }
 
@@ -215,9 +223,41 @@ final class MP3StreamPlayer {
         return Double(frames) / sampleRate
     }
 
+    /// A buffer's callback fires when the queue has consumed it, which is before its audio has been heard: the
+    /// decoder and time-pitch stages still hold the tail. So once every buffer is consumed, wait for the playback
+    /// clock to pass the end of the enqueued audio before reporting the drain.
     private func notifyIfDrained() {
-        guard lifecycle == .active, finishState == .finishing, pendingBuffers == 0, transport == .running,
-              !drainNotified else { return }
+        guard lifecycle == .active, finishState == .finishing, pendingBuffers == 0, !drainNotified,
+              tailTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in self?.checkTail() }
+        RunLoop.main.add(timer, forMode: .common)
+        tailTimer = timer
+    }
+
+    private static let tailPadding: TimeInterval = 0.2
+    private static let tailStallLimit: CFTimeInterval = 1.0
+
+    private func checkTail() {
+        guard lifecycle == .active, !drainNotified else {
+            tailTimer?.invalidate()
+            tailTimer = nil
+            return
+        }
+        guard transport == .running else {
+            tailClock = nil
+            return
+        }
+        let media = currentTime
+        let now = CACurrentMediaTime()
+        if let clock = tailClock, media <= clock.media + 0.001 {
+            // The clock stopped advancing (device gone, queue stalled): do not wait forever.
+            guard now - clock.since >= Self.tailStallLimit else { return }
+        } else {
+            tailClock = (media, now)
+            guard media >= enqueuedDuration + Self.tailPadding else { return }
+        }
+        tailTimer?.invalidate()
+        tailTimer = nil
         drainNotified = true
         onDrained?()
     }

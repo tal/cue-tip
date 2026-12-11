@@ -1,5 +1,17 @@
 import Foundation
 
+/// A spoken word matched onto the text.
+///
+/// `index` is the token index in the full item text (the same indexing as `WordAligner.wordRanges(in:)`), `range` is in
+/// full-text UTF-16. `start` and `end` are media seconds on the current player's timeline: the same clock as
+/// `MP3StreamPlayer.currentTime`, so after a restart they are relative to the restarted stream.
+struct AlignedWord: Equatable {
+    let index: Int
+    let range: NSRange
+    let start: TimeInterval
+    let end: TimeInterval
+}
+
 /// Matches timed words from the speech backend onto word ranges of the spoken text.
 ///
 /// Inworld reports whitespace-delimited words, so the text is tokenised the same way: a path such as
@@ -18,7 +30,9 @@ struct WordAligner {
     }
 
     private struct Entry {
+        let index: Int
         let start: TimeInterval
+        let end: TimeInterval
         let range: NSRange
     }
 
@@ -54,19 +68,39 @@ struct WordAligner {
                 continue
             }
             consecutiveMisses = 0
-            insert(Entry(start: word.start + timeOffset, range: tokens[hit].range))
+            insert(Entry(
+                index: hit,
+                start: word.start + timeOffset,
+                end: max(word.start, word.end) + timeOffset,
+                range: tokens[hit].range
+            ))
             cursor = hit + 1
         }
     }
 
     /// The last aligned word whose start time is at or before `time`.
     func range(at time: TimeInterval) -> NSRange? {
+        entry(at: time)?.range
+    }
+
+    /// The last aligned word whose start time is at or before `time`, with its token index and timing.
+    func word(at time: TimeInterval) -> AlignedWord? {
+        guard let entry = entry(at: time) else { return nil }
+        return AlignedWord(index: entry.index, range: entry.range, start: entry.start, end: entry.end)
+    }
+
+    /// Word ranges of `text` in UTF-16, using the aligner's own tokenizer, so array indices equal `AlignedWord.index`.
+    static func wordRanges(in text: String) -> [NSRange] {
+        tokenize(text).map(\.range)
+    }
+
+    private func entry(at time: TimeInterval) -> Entry? {
         var low = 0, high = entries.count
         while low < high {
             let mid = (low + high) / 2
             if entries[mid].start <= time { low = mid + 1 } else { high = mid }
         }
-        return low == 0 ? nil : entries[low - 1].range
+        return low == 0 ? nil : entries[low - 1]
     }
 
     private mutating func insert(_ entry: Entry) {

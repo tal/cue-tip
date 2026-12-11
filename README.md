@@ -14,6 +14,47 @@ CUETIP_BACKEND_ENV_FILE="$PWD/.env" build/Build/Products/Debug/cue-tip.app/Conte
 - The app has no Dock icon (`LSUIElement`). It lives in the menu bar.
 - Launching it again while it runs shows the floating bar instead of starting a second copy.
 - Dev aid: the scheme has a disabled `CUETIP_OPEN_WINDOW_AT_LAUNCH=1` variable that opens the main window at launch.
+- The floating bar's rainy-glass effect is written in Metal (`CueTip/Glass/*.metal`), so the build needs Xcode's Metal toolchain. If `xcodebuild` reports that the `metal` tool is missing, install it with `xcodebuild -downloadComponent MetalToolchain`. Shaders compile into `cue-tip.app/Contents/Resources/default.metallib`. Without a Metal device at runtime, the bar falls back to the plain blur.
+
+## Glass tuning panel
+
+Press ⌥⌘D (Option-Command-D) to show or hide the glass tuning panel. It works in every build. The panel floats without taking focus and has one slider per parameter: rain, drop size, condensation, frost, tint, rebead time, bead darkness and running drops.
+
+Reading-text controls on the same panel:
+
+| Control | Range (default) | Effect |
+|---|---|---|
+| Text size (pt) | 16–30 (22) | Avenir Next size; line height scales with it (36pt at 22pt) |
+| Upcoming opacity | 0.4–1 (0.74) | White opacity of words not yet spoken |
+| Glow strength | 0–2 (1) | Warm glow behind the current word (only while playing) |
+| Wiper arc (pt) | 0–32 (16) | Curve of the line wiper's leading edge |
+| Line wiper | On / Off (On) | Off clears each word at once, with no moving ridge (as under Reduce Motion) |
+
+Response-card controls on the same panel:
+
+| Control | Range (default) | Effect |
+|---|---|---|
+| Peek width (pt) | 30–160 (68) | How much of a tucked card stays on screen (68 keeps the 30pt icon visible; hover reveals about 164pt) |
+| Tuck delay (s) | 1–15 (4.5) | Seconds a new card stays fully open before it tucks to the edge |
+| Card width (pt) | 280–440 (340) | Width of an open card |
+
+- Changes apply live and are saved in `UserDefaults` under `glass.*` keys.
+- **Reset** restores the defaults. **Copy values** copies the current values as Swift constants.
+- If another app already holds ⌥⌘D, the panel is unavailable and the app logs `cue-tip: hotkey ⌥⌘D unavailable`.
+
+## Reading pane
+
+The floating bar shows the spoken text over the glass. The spoken line stays on the second row.
+
+| Action | Result |
+|---|---|
+| Click a word | Re-synthesizes from that word and plays, from playing, paused or after the item finished |
+| Space | Play / pause. When nothing is playing, replays the last item from its first word |
+| Drag on the glass | Wipes the condensation |
+| Scroll | Reads ahead or back; auto-follow resumes after about 3 seconds |
+
+- Clicking the pane makes it take the keyboard (so Space works) without activating cue-tip. Other plain keys are ignored while it has the keyboard; click your own window to type there again.
+- After an item finishes or is stopped its text stays in the pane until the next item starts.
 
 ## Keys (`.env`)
 
@@ -24,6 +65,20 @@ The bundled helper (`CueTipSpeechService`) reads keys from its environment, then
 | `INWORLD_API_KEY` | Text-to-speech (Inworld, Sarah, `inworld-tts-2`) with word timestamps | Play fails with "Add INWORLD_API_KEY to .env" |
 | `ANTHROPIC_API_KEY` | Speakable rewrite (`claude-haiku-5-5`), full or summary | Rewrite shows failed (428); Play reads a locally stripped version and marks it as a fallback |
 
+## Response cards
+
+Each queued response gets a glass card that slides in at the right edge of the screen the reading pane is on, then tucks to a peek after the tuck delay. Hover reveals it again.
+
+- One card per response; the 6 newest waiting items get cards, and nothing is deleted by that cap. No expiry.
+- A card shows project colour and abbreviation, thread label and colour, title (first sentence of the original text) and preview (the rest).
+- Clicking a card loads that response into the reading pane and plays it. A finished item's card leaves the stack; the item stays in the queue window.
+- Switching away from a response partway leaves it paused. Its card returns already peeking with a grey glyph and "paused · m:ss left", and clicking resumes from that word. If the spoken text changed since (a rewrite landed or the mode changed), it restarts from the top.
+- A new arrival never starts playing by itself when idle.
+- Keyboard: **⌃⌥⌘R** focuses the newest card (beeps if there are none). Up/Down move between cards, Return or Space opens, Escape gives up focus.
+- **Auto-Advance to Next Response** (menu bar, off by default): when a response finishes naturally (not skip or stop), the oldest unplayed item opens next, else the oldest paused one. Saved in `UserDefaults` as `autoAdvance` (`on` / `off`).
+- Project and thread colours are assigned the first time a project or Claude session is seen and kept forever. Saved in `UserDefaults` under `responseCards.palette`.
+- The Card tunables are in the glass tuning panel (see above).
+
 ## Menu bar
 
 | Item | What it does |
@@ -33,7 +88,9 @@ The bundled helper (`CueTipSpeechService`) reads keys from its environment, then
 | Stop | Stops and restores the item's previous state |
 | Read Clipboard / Read Selection | Enqueues the text and plays it at once |
 | Show voices-in-my-head | Toggles the floating bar |
+| Auto-Advance to Next Response | Off by default. Opens the next waiting response when one finishes naturally (remembered) |
 | Speed | 0.75× to 2× in 0.25 steps (remembered) |
+| Voice | Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia or Sarah (remembered). Picking one speaks a short sample unless something is playing. Also on the floating bar. |
 
 The main window lists items grouped by Claude session, with a detail pane, a Speakable/Original switch, a paste box with **Add**, and playback controls.
 
@@ -49,6 +106,7 @@ All use Control-Option-Command and work with the window closed.
 | Read selection | ⌃⌥⌘S |
 | Read clipboard | ⌃⌥⌘V |
 | Toggle floating bar | ⌃⌥⌘B |
+| Focus newest response card | ⌃⌥⌘R |
 
 A hotkey already taken by another app is marked unavailable in the menu.
 

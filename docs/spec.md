@@ -22,11 +22,11 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 | Rewrite failure, or still running at Play | Play a rules-based markdown strip of the original and mark the item |
 | API keys | Read from `.env` (`INWORLD_API_KEY`, `ANTHROPIC_API_KEY`) for now. A Settings UI comes later. |
 | Persistence | In memory only. The queue clears on quit. |
-| Auto-play | None in v1. Everything waits in the queue. |
+| Auto-play | None by default. Everything waits in the queue. An opt-in **Auto-Advance** setting (off by default) opens the next waiting response when one finishes naturally. A new arrival never auto-opens when idle. |
 | Enqueue signal | A short, subtle sound. No notification and no badge. |
 | Other sources | Global hotkey to read the selection, clipboard, and a paste box in the window |
 | Playback controls | Play/pause, skip and stop, global hotkeys, speed control |
-| Voice | Fixed: Sarah, `inworld-tts-2` (no picker in v1) |
+| Voice | Picker (menu bar and floating bar): Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia, Sarah; `inworld-tts-2`. Added 2026-12-09. |
 | Word timing | Inworld word timestamps |
 
 ## Components
@@ -78,11 +78,13 @@ struct QueueItem {
   var rewrites: [RewriteMode: RewriteResult]  // RewriteResult carries RewriteState and text
   var selectedMode: RewriteMode   // default .full
   var playState: PlayState
+  var resumeOffset: Int?          // set only while paused partway and not current
 }
 ```
 
 - The sidebar groups items by session. Each group shows the project name, time and a short preview, newest first. Non-Claude items appear under "Other".
-- The queue holds no state on disk.
+- The queue holds no state on disk. (Project and thread colours for cards are the one persisted exception, in `UserDefaults` under `responseCards.palette`.)
+- **Paused partway:** switching to another item while one is playing or paused past the start marks it `.paused` with a `resumeOffset` (a word offset captured before teardown) plus the spoken text it points into. Resuming plays from the offset; if the spoken text changed, it restarts from the top. Explicit stop and failure leave no offset.
 
 ### 4. Speakable rewrite
 
@@ -97,7 +99,7 @@ struct QueueItem {
 
 - Streaming MP3 from Inworld, via the existing `SpeechService` helper and `MP3StreamPlayer`.
 - **Speed control:** about 0.75× to 2×, applied through Inworld `speakingRate` or player rate. Which of the two to use is decided during implementation.
-- **No auto-advance:** playback stops when the item ends.
+- **Auto-advance (setting, default off):** with it off, playback stops when the item ends. With it on, a natural finish (not skip or stop) opens the oldest unplayed item, else the oldest paused one. It is driven by its own natural-finish event.
 - Changing the item, the text version or the rewrite mode cancels the current stream. This is the current behavior.
 - **Global hotkeys (defaults to choose during implementation):**
 
@@ -120,6 +122,16 @@ struct QueueItem {
 - It hides when playback ends, unless the user opened it by hotkey or relaunch.
 - It is draggable and remembers its position between launches (in `UserDefaults`, separate from the queue).
 - It highlights the current word using Inworld word timestamps, matched against the text being spoken.
+
+### 6a. Response cards
+
+- One glass card per queued response, in a stack at the right edge of the reading pane's screen. The 6 newest waiting items get cards; nothing is deleted by the cap, and there is no expiry.
+- Cards enter fully open, tuck to a peek after a delay and reveal on hover. Tunables (glass panel): peek width 68pt, tuck delay 4.5s, card width 340pt.
+- Title is the first sentence of the stripped original text; preview is the rest (the whole text if there is one sentence).
+- Clicking a card loads the response into the pane as before. A finished item's card leaves; the item stays in the store and the queue window.
+- Paused-partway items return as peeking cards with "paused · m:ss left".
+- Keyboard: ⌃⌥⌘R focuses the newest card; Up/Down move, Return/Space open, Escape gives up focus.
+- Existing queue window and store are unchanged.
 
 ### 7. Other sources
 
@@ -147,9 +159,9 @@ struct QueueItem {
 
 ## Out of scope for v1
 
-- Auto-play rules
+- Auto-play on arrival (Auto-Advance on finish is a setting, see Playback)
 - A persistent queue or history
-- A voice picker
-- Notifications and badges
+- ~~A voice picker~~ (added 2026-12-09)
+- System notifications and badges (in-app response cards were added 2026-12-10)
 - `SubagentStop` items
 - A Services menu entry

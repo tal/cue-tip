@@ -11,6 +11,9 @@ import Foundation
 private let wordTimebase = "stream"
 
 private let speakLimit = 4_000
+// Mirrors the app's Voice enum (CueTip/Voice.swift). A missing voice means the default.
+private let allowedVoices: Set<String> = ["Aoife", "Evelyn", "Heather", "Indi", "Joanne", "Seraphine", "Tahlia", "Sarah"]
+private let defaultVoice = "Aoife"
 private let rewriteLimit = 400_000
 private let anthropicModel = "claude-haiku-5-5"
 
@@ -18,11 +21,12 @@ private struct Envelope: Decodable {
     let op: String
     let text: String?
     let mode: String?
+    let voice: String?
 }
 
 private struct SynthesisRequest: Encodable {
     let text: String
-    let voiceId = "Sarah"
+    let voiceId: String
     let modelId = "inworld-tts-2"
     let audioConfig = AudioConfig()
     let deliveryMode = "BALANCED"
@@ -38,7 +42,10 @@ private struct SynthesisRequest: Encodable {
         case text, voiceId, modelId, audioConfig, deliveryMode, language, timestampType
     }
 
-    init(text: String) { self.text = text }
+    init(text: String, voiceId: String) {
+        self.text = text
+        self.voiceId = voiceId
+    }
 }
 
 private final class NoRedirects: NSObject, URLSessionTaskDelegate {
@@ -125,7 +132,7 @@ private func credential(named name: String) -> String? {
 
 // MARK: - speak
 
-private func speak(_ text: String) async throws {
+private func speak(_ text: String, voice: String) async throws {
     guard let key = credential(named: "INWORLD_API_KEY") else {
         fail(428, "INWORLD_API_KEY is not set")
     }
@@ -135,7 +142,7 @@ private func speak(_ text: String) async throws {
     request.setValue("Basic \(key)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    request.httpBody = try JSONEncoder().encode(SynthesisRequest(text: text))
+    request.httpBody = try JSONEncoder().encode(SynthesisRequest(text: text, voiceId: voice))
 
     let (stream, response) = try await URLSession.shared.bytes(for: request, delegate: NoRedirects())
     let status = (response as? HTTPURLResponse)?.statusCode ?? 502
@@ -290,7 +297,9 @@ do {
     switch envelope.op {
     case "speak":
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
-        try await speak(text)
+        let voice = envelope.voice ?? defaultVoice
+        guard allowedVoices.contains(voice) else { fail(400, "unknown voice") }
+        try await speak(text, voice: voice)
     case "rewrite":
         guard envelope.mode == "full" || envelope.mode == "summary" else { fail(400, "unknown mode") }
         guard text.utf16.count <= rewriteLimit else { fail(413, "text too long") }

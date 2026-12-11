@@ -28,6 +28,8 @@ struct QueueItem: Identifiable, Sendable, Equatable {
     let source: ItemSource
     let sessionID: String?
     let projectName: String?
+    /// The full working directory the hook reported (`cwd`), or nil for selection, clipboard and paste.
+    var projectDir: String?
     let createdAt: Date
     let original: String
     var rewrites: [RewriteMode: RewriteResult]
@@ -35,6 +37,19 @@ struct QueueItem: Identifiable, Sendable, Equatable {
     var selectedVersion: TextVersion
     var playState: PlayState
     var fallbackMarker: FallbackMarker
+    /// Set only while `playState == .paused` on an item that is not the current one: the UTF-16 offset (in
+    /// `resumeSpokenText`) of the word it was switched away at. Nil otherwise.
+    var resumeOffset: Int?
+    /// The spoken text `resumeOffset` points into, captured with it. When `resolveSpokenText().text` no longer
+    /// matches (a rewrite landed, the mode or version changed) the offset is invalid and a resume starts from the top.
+    var resumeSpokenText: String?
+
+    /// `resumeOffset` if it still points into the text that would be spoken now, else nil.
+    var validResumeOffset: Int? {
+        guard playState == .paused, let offset = resumeOffset, let text = resumeSpokenText,
+              text == resolveSpokenText().text else { return nil }
+        return offset
+    }
 
     /// First ~120 characters of the stripped original, on a single line.
     var preview: String {

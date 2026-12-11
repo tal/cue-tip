@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 enum HotkeyAction: CaseIterable {
-    case playPause, skip, stop, readSelection, readClipboard, toggleFloatingBar
+    case playPause, skip, stop, readSelection, readClipboard, toggleFloatingBar, focusResponseCards
 }
 
 struct HotkeyBinding {
@@ -27,7 +27,8 @@ final class HotkeyManager {
         .stop: HotkeyBinding(keyCode: UInt32(kVK_ANSI_Period), carbonModifiers: chord, display: "⌃⌥⌘."),
         .readSelection: HotkeyBinding(keyCode: UInt32(kVK_ANSI_S), carbonModifiers: chord, display: "⌃⌥⌘S"),
         .readClipboard: HotkeyBinding(keyCode: UInt32(kVK_ANSI_V), carbonModifiers: chord, display: "⌃⌥⌘V"),
-        .toggleFloatingBar: HotkeyBinding(keyCode: UInt32(kVK_ANSI_B), carbonModifiers: chord, display: "⌃⌥⌘B")
+        .toggleFloatingBar: HotkeyBinding(keyCode: UInt32(kVK_ANSI_B), carbonModifiers: chord, display: "⌃⌥⌘B"),
+        .focusResponseCards: HotkeyBinding(keyCode: UInt32(kVK_ANSI_R), carbonModifiers: chord, display: "⌃⌥⌘R")
     ]
 
     private let handler: @MainActor (HotkeyAction) -> Void

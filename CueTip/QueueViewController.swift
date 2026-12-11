@@ -327,7 +327,7 @@ final class QueueViewController: NSViewController, NSTableViewDataSource, NSTabl
             refreshPlaybackControls()
         case .rateChanged:
             refreshSpeed()
-        case .textChanged, .wordChanged:
+        case .textChanged, .wordChanged, .voiceChanged:
             break
         }
     }
@@ -437,7 +437,7 @@ final class QueueViewController: NSViewController, NSTableViewDataSource, NSTabl
     private enum SelectionOrigin { case user, programmatic }
 
     private func selectionChanged(origin: SelectionOrigin) {
-        if origin == .user, let current = playback.currentItemID, current != selectedID { playback.stop() }
+        if origin == .user, let current = playback.currentItemID, current != selectedID { playback.stop(.keepAsPaused) }
         refreshDetail(reason: .full)
         refreshPlaybackControls()
     }
@@ -583,7 +583,7 @@ final class QueueViewController: NSViewController, NSTableViewDataSource, NSTabl
         if playback.currentItemID == id {
             playback.togglePlayPause()
         } else {
-            playback.play(id)
+            playback.resume(id)   // a row paused partway continues from its word, like its card
         }
     }
 

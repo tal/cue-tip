@@ -14,6 +14,8 @@ final class AppCoordinator {
     private var statusItem: StatusItemController?
     private var window: NSWindow?
     private var storeToken: ObservationToken?
+    private var finishObserver: NSObjectProtocol?
+    private var responseStack: ResponseStackController?
     private let enqueueSound: NSSound? = {
         let sound = NSSound(named: "Tink")
         sound?.volume = 0.25
@@ -51,6 +53,7 @@ final class AppCoordinator {
         let results = hotkeys.registerDefaults()
 
         statusItem = StatusItemController(coordinator: self, hotkeyResults: results)
+        responseStack = ResponseStackController(store: store, playback: playback, bar: bar)
 
         storeToken = store.addObserver { [weak self] change in
             guard let self, case .inserted(let id) = change, let item = self.store.item(id) else { return }
@@ -59,6 +62,31 @@ final class AppCoordinator {
             case .selection, .clipboard: break
             }
         }
+
+        finishObserver = NotificationCenter.default.addObserver(
+            forName: PlaybackController.finishedNaturallyNotification, object: playback, queue: .main
+        ) { [weak self] note in
+            let finished = note.userInfo?[PlaybackController.itemIDKey] as? UUID
+            // Deferred a turn so every observer has seen the finish and `.idle` before the next item loads.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.advanceAfterNaturalFinish(of: finished) }
+            }
+        }
+    }
+
+    // MARK: Auto-advance
+
+    var autoAdvance: AutoAdvance {
+        get { playback.autoAdvance }
+        set { playback.autoAdvance = newValue }
+    }
+
+    /// With auto-advance on, opens the oldest unplayed response, else the oldest paused one (from its place).
+    /// Does nothing if something else started in the meantime.
+    private func advanceAfterNaturalFinish(of finished: UUID?) {
+        guard playback.autoAdvance == .on, playback.currentItemID == nil else { return }
+        guard let next = store.nextToAdvance(excluding: finished) else { return }
+        playback.resume(next.id)
     }
 
     /// A second process (e.g. the binary run directly, bypassing LaunchServices) would add a
@@ -85,6 +113,9 @@ final class AppCoordinator {
         rewrites.cancelAll()
         playback.stop()
         hotkeys?.unregisterAll()
+        responseStack?.shutdown()
+        if let finishObserver { NotificationCenter.default.removeObserver(finishObserver) }
+        finishObserver = nil
     }
 
     // MARK: Window
@@ -121,6 +152,8 @@ final class AppCoordinator {
         case .readSelection: readSelection()
         case .readClipboard: readClipboard()
         case .toggleFloatingBar: bar.toggle()
+        case .focusResponseCards:
+            if responseStack?.focusNewest() != .focused { NSSound.beep() }
         }
     }
 
@@ -128,9 +161,12 @@ final class AppCoordinator {
         if playback.currentItemID != nil {
             playback.togglePlayPause()
         } else if let id = selectedItemIDProvider?(), store.item(id) != nil {
-            playback.play(id)
+            // A paused-partway item picks up at its word; anything else plays from the top.
+            playback.resume(id)
         } else if let newest = store.items.last(where: { $0.playState == .unplayed }) {
             playback.play(newest.id)
+        } else if let paused = store.items.last(where: { $0.playState == .paused }) {
+            playback.resume(paused.id)
         } else {
             NSSound.beep()
         }

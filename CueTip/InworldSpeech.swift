@@ -56,6 +56,7 @@ enum HelperError: LocalizedError, Equatable {
 private struct HelperRequest: Encodable {
     let op: String
     let mode: String?
+    let voice: String?
     let text: String
 }
 
@@ -140,11 +141,11 @@ private enum HelperRunner {
 enum InworldSpeech {
     static let maxUTF16PerRequest = 4_000
 
-    /// Spawns the helper with {"op":"speak","text":text}. Events arrive on main in order; a words event follows the
+    /// Spawns the helper with {"op":"speak","voice":voice,"text":text}. Events arrive on main in order; a words event follows the
     /// audio event of the same upstream message. Returns on status 200.
     @MainActor
-    static func stream(_ text: String, onEvent: @MainActor (SpeechStreamEvent) throws -> Void) async throws {
-        try await HelperRunner.run(HelperRequest(op: "speak", mode: nil, text: text)) { line in
+    static func stream(_ text: String, voice: Voice, onEvent: @MainActor (SpeechStreamEvent) throws -> Void) async throws {
+        try await HelperRunner.run(HelperRequest(op: "speak", mode: nil, voice: voice.rawValue, text: text)) { line in
             if let audio = line.audio, !audio.isEmpty {
                 try onEvent(.audio(audio))
             }
@@ -163,7 +164,7 @@ enum HaikuRewrite {
     @MainActor
     static func rewrite(_ text: String, mode: RewriteMode) async throws -> String {
         var result: String?
-        try await HelperRunner.run(HelperRequest(op: "rewrite", mode: mode.rawValue, text: text)) { line in
+        try await HelperRunner.run(HelperRequest(op: "rewrite", mode: mode.rawValue, voice: nil, text: text)) { line in
             if let text = line.text { result = text }
         }
         guard let result, !result.isEmpty else { throw HelperError.invalidOutput }

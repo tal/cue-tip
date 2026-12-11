@@ -93,6 +93,19 @@ final class QueueStore {
         items.first { $0.id == id }
     }
 
+    /// What auto-advance opens next: the oldest `.unplayed` item, else the oldest `.paused` one. Skips `excluding`.
+    func nextToAdvance(excluding excluded: UUID?) -> QueueItem? {
+        // Oldest first; insertion order breaks ties.
+        let candidates = items.enumerated()
+            .filter { $0.element.id != excluded }
+            .sorted { a, b in
+                if a.element.createdAt != b.element.createdAt { return a.element.createdAt < b.element.createdAt }
+                return a.offset < b.offset
+            }
+            .map(\.element)
+        return candidates.first { $0.playState == .unplayed } ?? candidates.first { $0.playState == .paused }
+    }
+
     @discardableResult
     func enqueue(source: ItemSource,
                  text: String,
@@ -111,13 +124,16 @@ final class QueueStore {
             source: source,
             sessionID: sessionID,
             projectName: projectName,
+            projectDir: (projectDir?.isEmpty ?? true) ? nil : projectDir,
             createdAt: createdAt,
             original: text,
             rewrites: [.full: .pending],
             selectedMode: .full,
             selectedVersion: .speakable,
             playState: .unplayed,
-            fallbackMarker: .none
+            fallbackMarker: .none,
+            resumeOffset: nil,
+            resumeSpokenText: nil
         )
         items.append(item)
         notify(.inserted(item.id))

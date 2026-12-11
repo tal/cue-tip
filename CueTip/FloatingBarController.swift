@@ -3,17 +3,47 @@ import AppKit
 enum FloatingBarReason: Equatable { case playback, hotkey, relaunch }
 enum FloatingBarVisibility: Equatable { case hidden, visible(FloatingBarReason) }
 
-/// Non-activating, always-on-top panel. It never becomes key or main, and nothing here activates the app.
+/// Non-activating, always-on-top panel. It never becomes main and never activates the app. A click on it makes it key
+/// (a non-activating panel can be key while another app stays active) so Space can toggle playback.
 private final class FloatingBarPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    private static let spaceKeyCode: UInt16 = 49
+
+    var mouseEventTap: ((NSEvent) -> Void)?
+    var spaceHandler: (() -> Void)?
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            if !isKeyWindow { makeKey() }
+            mouseEventTap?(event)
+        case .leftMouseDragged, .leftMouseUp:
+            mouseEventTap?(event)
+        case .keyDown where event.keyCode == Self.spaceKeyCode
+            && event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty:
+            if !event.isARepeat { spaceHandler?() }
+            return
+        case .keyDown where !event.modifierFlags.contains(.command):
+            // Nothing in the pane takes typing: swallow other keys instead of letting them beep.
+            return
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
 }
 
-/// "voices-in-my-head": shows the spoken text with the current word highlighted, plus transport and speed controls.
+/// "voices-in-my-head": the rainglass reading pane (spoken text over rainy glass, driven by ReadingPaneDriver), plus
+/// transport, speed and voice controls.
 @MainActor
 final class FloatingBarController: NSObject, NSWindowDelegate {
     private static let originDefaultsKey = "floatingBarOrigin"
-    private static let panelSize = NSSize(width: 560, height: 132)
+    private static let panelSize = NSSize(width: 660, height: 300)
+    /// Text box insets from the pane edges (rainglass-queue.html `#text`: 30/30/30/62, a 600 x 208 box).
+    private static let textInsets = NSEdgeInsets(top: 30, left: 30, bottom: 62, right: 30)
+    /// Controls bar (`#bar`: 16pt sides, 12pt from the bottom, 38pt tall).
+    private static let barInsets = NSEdgeInsets(top: 0, left: 16, bottom: 12, right: 16)
+    private static let barHeight: CGFloat = 38
     private static let defaultTopInset: CGFloat = 80
     private static let messageLifetime: TimeInterval = 4
     private static let idleStatusText = "Nothing playing"
@@ -23,16 +53,20 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private let playback: PlaybackController
     private let store: QueueStore
     private let panel: FloatingBarPanel
+    private let glass: GlassController
 
     private let nameLabel = NSTextField(labelWithString: "cue-tip")
     private let fallbackTag = NSTextField(labelWithString: "fallback")
     private let statusLabel = NSTextField(labelWithString: FloatingBarController.idleStatusText)
     private let textView = NSTextView(usingTextLayoutManager: false)
+    private let textScroll = ReadingScrollView()
+    private var reader: ReadingPaneDriver?
     private let playPauseButton = NSButton()
     private let skipButton = NSButton()
     private let stopButton = NSButton()
     private let slowerButton = NSButton()
     private let fasterButton = NSButton()
+    private let voicePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let rateLabel = NSTextField(labelWithString: "1×")
 
     private(set) var visibility: FloatingBarVisibility = .hidden
@@ -48,13 +82,17 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         self.store = store
         panel = FloatingBarPanel(
             contentRect: NSRect(origin: .zero, size: Self.panelSize),
-            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView, .utilityWindow],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true
         )
+        glass = GlassController(playback: playback)
         super.init()
         configurePanel()
+        panel.mouseEventTap = { [weak glass] event in glass?.handleForwarded(event: event) }
+        panel.spaceHandler = { [weak playback] in playback?.togglePlayPause() }
         buildContent()
+        installReader()
         placeInitialFrame()
         refreshAll()
         playbackToken = playback.addObserver { [weak self] event in self?.handle(event) }
@@ -69,6 +107,14 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
     }
 
+    // MARK: Response cards (phase 3)
+
+    /// The shared tuning store, so the response cards follow the Option-Command-D sliders live.
+    var glassSettingsStore: GlassSettingsStore { glass.settingsStore }
+
+    /// The screen the reading pane is on, or nil while it is hidden or off-screen.
+    var paneScreen: NSScreen? { panel.isVisible ? panel.screen : nil }
+
     // MARK: Visibility
 
     func show(reason: FloatingBarReason) {
@@ -77,6 +123,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             visibility = .visible(reason)
             reclampFrame()
             panel.orderFrontRegardless()
+            panel.invalidateShadow()
         case .visible(.playback):
             if reason != .playback { visibility = .visible(reason) }
             panel.orderFrontRegardless()
@@ -123,7 +170,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
                 show(reason: .playback)
             case .idle:
                 cancelFailureHide()
-                if visibility == .visible(.playback) { hide() }
+                // The pane stays up after an item finishes; the user hides it.
             case .failed:
                 // Keep the bar up long enough to read the error (refreshStatus shows the failure message),
                 // even when playback was hotkey-triggered with no window open.
@@ -136,10 +183,12 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         case .textChanged:
             refreshText()
             refreshHeader()
-        case .wordChanged(let range):
-            highlight(range)
+        case .wordChanged:
+            reader?.playbackWordChanged()
         case .rateChanged:
             refreshRate()
+        case .voiceChanged:
+            refreshVoice()
         }
     }
 
@@ -178,14 +227,11 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         fallbackTag.isHidden = playback.spokenText?.origin != .fallbackStrip
     }
 
+    /// Playback clears its text when an item finishes, stops or fails; the pane keeps showing the last text so a
+    /// word can still be clicked (replays from there) and Space can replay it. A new item replaces it.
     private func refreshText() {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 14),
-            .foregroundColor: NSColor.labelColor,
-        ]
-        textView.textStorage?.setAttributedString(NSAttributedString(string: playback.spokenText?.text ?? "", attributes: attributes))
-        textView.scrollToBeginningOfDocument(nil)
-        highlight(playback.currentWordRange)
+        guard let text = playback.spokenText?.text else { return }
+        reader?.load(text: text)
     }
 
     private func refreshStatus() {
@@ -210,9 +256,10 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         default: isPlaying = false
         }
         playPauseButton.image = Self.symbol(isPlaying ? "pause.fill" : "play.fill", "Play or pause")
+        // From idle or failed, play replays the last item from its first word (a no-op if there is none).
         switch playback.status {
-        case .playing, .paused: playPauseButton.isEnabled = true
-        default: playPauseButton.isEnabled = false
+        case .loading: playPauseButton.isEnabled = false
+        case .idle, .playing, .paused, .failed: playPauseButton.isEnabled = true
         }
         skipButton.isEnabled = hasCurrent
         stopButton.isEnabled = hasCurrent
@@ -223,17 +270,6 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         rateLabel.stringValue = String(format: "%g×", rate)
         slowerButton.isEnabled = rate > PlaybackController.minRate
         fasterButton.isEnabled = rate < PlaybackController.maxRate
-    }
-
-    private func highlight(_ range: NSRange?) {
-        guard let layoutManager = textView.layoutManager, let storage = textView.textStorage else { return }
-        let full = NSRange(location: 0, length: storage.length)
-        layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: full)
-        guard let range, NSMaxRange(range) <= storage.length else { return }
-        layoutManager.addTemporaryAttribute(
-            .backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.45), forCharacterRange: range
-        )
-        textView.scrollRangeToVisible(range)
     }
 
     private static func label(for source: ItemSource) -> String {
@@ -257,18 +293,22 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     @objc private func slowerClicked(_ sender: Any?) { playback.rate -= PlaybackController.rateStep }
     @objc private func fasterClicked(_ sender: Any?) { playback.rate += PlaybackController.rateStep }
 
+    @objc private func voicePicked(_ sender: Any?) {
+        guard let raw = voicePopUp.selectedItem?.representedObject as? String, let voice = Voice(rawValue: raw) else { return }
+        playback.selectVoice(voice)
+    }
+
+    private func refreshVoice() {
+        voicePopUp.selectItem(at: Voice.allCases.firstIndex(of: playback.voice) ?? 0)
+    }
+
     // MARK: Panel construction
 
     private func configurePanel() {
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.standardWindowButton(.closeButton)?.isHidden = true
-        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false
@@ -283,8 +323,11 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 12
+        effect.layer?.cornerRadius = GlassMetrics.cornerRadius
+        effect.layer?.cornerCurve = .continuous
         effect.layer?.masksToBounds = true
+        effect.maskImage = Self.roundedMask(radius: GlassMetrics.cornerRadius)
+        effect.appearance = NSAppearance(named: .vibrantDark)
         panel.contentView = effect
 
         nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -306,21 +349,34 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         rateLabel.alignment = .center
         rateLabel.widthAnchor.constraint(equalToConstant: 44).isActive = true
 
+        // Reading text: not selectable or editable, so a drag over it wipes the glass instead of selecting.
         textView.isEditable = false
         textView.isSelectable = false
+        textView.isRichText = true
         textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 2, height: 2)
+        // Keeps the first and last lines clear of the edge fades when the scroll is pinned.
+        textView.textContainerInset = NSSize(width: 0, height: ReadingScrollView.bottomFade)
+        textView.textContainer?.lineFragmentPadding = 0
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.size = NSSize(width: Self.panelSize.width, height: CGFloat.greatestFiniteMagnitude)
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.setAccessibilityLabel("Spoken text")
 
-        let scroll = NSScrollView()
+        let scroll = textScroll
         scroll.documentView = textView
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
         scroll.borderType = .noBorder
+        scroll.verticalScrollElasticity = .none
+        scroll.contentView.drawsBackground = false
+        scroll.contentView.wantsLayer = true
+        scroll.contentView.shadow = ReadingTextStyle.ambientShadow()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
 
         configure(playPauseButton, symbol: "play.fill", description: "Play or pause", action: #selector(playPauseClicked))
         configure(skipButton, symbol: "forward.end.fill", description: "Skip and mark played", action: #selector(skipClicked))
@@ -328,29 +384,74 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         configure(slowerButton, symbol: "minus", description: "Slower", action: #selector(slowerClicked))
         configure(fasterButton, symbol: "plus", description: "Faster", action: #selector(fasterClicked))
 
+        voicePopUp.controlSize = .small
+        voicePopUp.font = .systemFont(ofSize: 11)
+        voicePopUp.isBordered = false
+        voicePopUp.setAccessibilityLabel("Voice")
+        voicePopUp.target = self
+        voicePopUp.action = #selector(voicePicked)
+        for voice in Voice.allCases {
+            voicePopUp.addItem(withTitle: voice.displayName)
+            voicePopUp.lastItem?.representedObject = voice.rawValue
+        }
+        refreshVoice()
+
         let tagRow = NSStackView(views: [nameLabel, fallbackTag])
         tagRow.orientation = .horizontal
         tagRow.spacing = 8
-        let controls = NSStackView(views: [playPauseButton, skipButton, stopButton, statusLabel, slowerButton, rateLabel, fasterButton])
+        let controls = NSStackView(views: [playPauseButton, skipButton, stopButton, statusLabel, slowerButton, rateLabel, fasterButton, voicePopUp])
         controls.orientation = .horizontal
         controls.spacing = 6
         controls.setCustomSpacing(12, after: stopButton)
         controls.setCustomSpacing(12, after: statusLabel)
+        controls.setCustomSpacing(10, after: fasterButton)
 
-        let column = NSStackView(views: [tagRow, scroll, controls])
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = 6
-        column.translatesAutoresizingMaskIntoConstraints = false
-        effect.addSubview(column)
+        tagRow.translatesAutoresizingMaskIntoConstraints = false
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        glass.install(in: effect, textBand: scroll)
+        effect.addSubview(scroll)
+        effect.addSubview(tagRow)
+        effect.addSubview(controls)
+        let text = Self.textInsets
+        let bar = Self.barInsets
         NSLayoutConstraint.activate([
-            column.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 14),
-            column.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -14),
-            column.topAnchor.constraint(equalTo: effect.topAnchor, constant: 20),
-            column.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -10),
-            scroll.widthAnchor.constraint(equalTo: column.widthAnchor),
-            controls.widthAnchor.constraint(equalTo: column.widthAnchor),
+            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: text.left),
+            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -text.right),
+            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: text.top),
+            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -text.bottom),
+            // Header sits in the strip above the text box, left of the drag grip.
+            tagRow.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: text.left),
+            tagRow.trailingAnchor.constraint(lessThanOrEqualTo: effect.centerXAnchor, constant: -GlassMetrics.gripHitWidth / 2 - 8),
+            tagRow.centerYAnchor.constraint(equalTo: effect.topAnchor, constant: text.top / 2),
+            controls.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: bar.left),
+            controls.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -bar.right),
+            controls.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -bar.bottom),
+            controls.heightAnchor.constraint(equalToConstant: Self.barHeight),
         ])
+    }
+
+    /// Hooks the reading pane into the glass: per-frame text and geometry, and click-to-seek.
+    private func installReader() {
+        guard let effect = panel.contentView else { return }
+        let reader = ReadingPaneDriver(
+            playback: playback, settingsStore: glass.settingsStore, textView: textView, scrollView: textScroll, paneView: effect
+        )
+        self.reader = reader
+        glass.readingProvider = { [weak reader] dt in reader?.glassTick(dt: dt) ?? .none }
+        glass.onClick = { [weak reader] point in reader?.click(at: point) }
+    }
+
+    /// Stretchable rounded-rect mask so the behind-window blur (and the panel shadow) follow the corners.
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let edge = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
     }
 
     private func configure(_ button: NSButton, symbol: String, description: String, action: Selector) {
