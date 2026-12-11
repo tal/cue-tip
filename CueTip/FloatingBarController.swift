@@ -108,8 +108,10 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
 
     // MARK: Response cards (phase 3)
 
-    /// The shared tuning store, so the response cards follow the Option-Command-D sliders live.
+    /// The shared tuning store, so the response cards follow the glass tuning sliders live.
     var glassSettingsStore: GlassSettingsStore { glass.settingsStore }
+
+    func toggleGlassTuning() { glass.toggleTuningPanel() }
 
     /// The screen the reading pane is on, or nil while it is hidden or off-screen.
     var paneScreen: NSScreen? { panel.isVisible ? panel.screen : nil }

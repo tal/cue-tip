@@ -1,7 +1,7 @@
 import AppKit
 
 /// Owns the rainy-glass layer of the floating reading pane: the Metal view, the drag grip, the
-/// tuning settings, panel and hotkey, and the wipe gesture. FloatingBarController only installs it
+/// tuning settings and panel, and the wipe gesture. FloatingBarController only installs it
 /// and forwards left-mouse events; text, queue and playback logic are untouched.
 @MainActor
 final class GlassController {
@@ -36,7 +36,6 @@ final class GlassController {
     private weak var glassView: RainGlassView?
     private let grip = GripView()
     private lazy var tuningPanel = GlassTuningPanel(store: settingsStore)
-    private lazy var hotkey = GlassTuningHotkey { [weak self] in self?.toggleTuningPanel() }
     private var playbackToken: ObservationToken?
     private var accessibilityObserver: NSObjectProtocol?
 
@@ -83,7 +82,6 @@ final class GlassController {
         }
 
         fog = fogTarget()
-        _ = hotkey.register()
     }
 
     func toggleTuningPanel() {
@@ -91,7 +89,6 @@ final class GlassController {
     }
 
     func teardown() {
-        hotkey.unregister()
         playbackToken?.cancel()
         playbackToken = nil
         if let accessibilityObserver {

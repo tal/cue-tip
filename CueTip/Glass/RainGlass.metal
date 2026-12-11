@@ -168,12 +168,13 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     float tintK = 1.0 - u.tint;               // mockup: soft*.74
     float K = tintK;
     float3 C = float3(0.0);
-    const float3 hazeGrey = float3(0.22, 0.24, 0.27);
+    float3 hazeColor = clamp(float3(u.background.x) + float3(-0.02, 0.0, 0.03)
+                             + u.background.y * float3(0.12, 0.01, -0.12), 0.0, 0.45);
 
     // frost: uniform milky haze, the "blur" stand-in
     float fa = u.frost * 0.35;
     K = mix(K, 0.55, fa);
-    C = mix(C, hazeGrey, fa);
+    C = mix(C, hazeColor, fa);
 
     // fog / condensation with fine speckle
     float fog = u.fog * (1.0 - clearS) * (1.0 - trail);
@@ -188,7 +189,7 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     float mist = smoothstep(0.42, 0.72, mn) * 0.5 + 0.5;
     float f = fog * 0.45 * mist;
     K = mix(K, 0.55, f);
-    C = mix(C, hazeGrey, f);
+    C = mix(C, hazeColor, f);
 
     // wiped glass: clear and a bit darker (mockup soft*.42, scaled with the tint)
     float w = clearS * 0.55;
@@ -240,7 +241,7 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     // ---- 8. Finish ----
     // linen grain so it reads as painted, not glossy
     float weave = sin(q.x * 2.3 + sin(q.y * 0.7)) * sin(q.y * 2.3 + sin(q.x * 0.6)) * 0.5 + 0.5;
-    float g = 1.0 + (weave - 0.5) * 0.05 + (h12(floor(q * 1.2)) - 0.5) * 0.03;
+    float g = 1.0 + u.background.z * ((weave - 0.5) * 0.05 + (h12(floor(q * 1.2)) - 0.5) * 0.03);
     K *= g;
     C *= g;
 
@@ -250,7 +251,7 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     C = mix(C, float3(0.075, 0.085, 0.10), s);
 
     // glass edge light + faint top sheen
-    C += ss(-2.5, 0.0, sd) * 0.16 + ss(paneH - 70.0, paneH, q.y) * 0.035;
+    C += u.background.w * (ss(-2.5, 0.0, sd) * 0.16 + ss(paneH - 70.0, paneH, q.y) * 0.035);
 
     // premultiplied: composite over the real blur gives soft*K + C
     return float4(clamp(C, 0.0, 1.0), clamp(1.0 - K, 0.0, 1.0)) * coverage;

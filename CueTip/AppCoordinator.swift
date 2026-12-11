@@ -10,10 +10,10 @@ final class AppCoordinator {
     var selectedItemIDProvider: (() -> UUID?)?
 
     private let socketServer: SocketServer
-    private var hotkeys: HotkeyManager?
+    private lazy var hotkeys = HotkeyManager { [weak self] action in self?.handle(action) }
     private var statusItem: StatusItemController?
     private var window: NSWindow?
-    private lazy var settingsWindow = SettingsWindowController(playback: playback)
+    private lazy var settingsWindow = SettingsWindowController(playback: playback, hotkeys: hotkeys)
     private var storeToken: ObservationToken?
     private var finishObserver: NSObjectProtocol?
     private var responseStack: ResponseStackController?
@@ -49,11 +49,9 @@ final class AppCoordinator {
             NSLog("cue-tip: socket server failed to start: %@", error.localizedDescription)
         }
 
-        let hotkeys = HotkeyManager { [weak self] action in self?.handle(action) }
-        self.hotkeys = hotkeys
-        let results = hotkeys.registerDefaults()
+        hotkeys.registerBindings()
 
-        statusItem = StatusItemController(coordinator: self, hotkeyResults: results)
+        statusItem = StatusItemController(coordinator: self, hotkeys: hotkeys)
         responseStack = ResponseStackController(store: store, playback: playback, bar: bar)
 
         storeToken = store.addObserver { [weak self] change in
@@ -113,7 +111,7 @@ final class AppCoordinator {
         socketServer.stop()
         rewrites.cancelAll()
         playback.stop()
-        hotkeys?.unregisterAll()
+        hotkeys.unregisterAll()
         responseStack?.shutdown()
         if let finishObserver { NotificationCenter.default.removeObserver(finishObserver) }
         finishObserver = nil
@@ -156,6 +154,7 @@ final class AppCoordinator {
         case .readSelection: readSelection()
         case .readClipboard: readClipboard()
         case .toggleFloatingBar: bar.toggle()
+        case .glassTuning: bar.toggleGlassTuning()
         case .focusResponseCards:
             if responseStack?.focusNewest() != .focused { NSSound.beep() }
         }

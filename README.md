@@ -18,7 +18,16 @@ open build/Build/Products/Debug/cue-tip.app
 
 ## Glass tuning panel
 
-Press ⌥⌘D (Option-Command-D) to show or hide the glass tuning panel. It works in every build. The panel floats without taking focus and has one slider per parameter: rain, drop size, condensation, frost, tint, rebead time, bead darkness and running drops.
+Choose **Glass Tuning…** from the menu bar item or press ⌥⌘D (the default shortcut). The panel floats without taking focus. The Glass section controls rain, drop size, condensation, rebead time, bead darkness, and running drops.
+
+| Background control | Range (default) | Effect |
+|---|---|---|
+| Frost | 0–1 (0.15) | Amount of uniform frosted haze |
+| Backdrop dimming | 0–0.6 (0.26) | How much the glass darkens the blur behind it |
+| Haze brightness | 0–0.4 (0.24) | Brightness of the frost and condensation |
+| Haze warmth | −1–1 (0) | Cooler or warmer frost and condensation |
+| Surface grain | 0–2 (1) | Strength of the fine glass texture |
+| Edge sheen | 0–2 (1) | Strength of the rim light and top sheen |
 
 Reading-text controls on the same panel:
 
@@ -39,7 +48,6 @@ Response-card controls on the same panel:
 
 - Changes apply live and are saved in `UserDefaults` under `glass.*` keys.
 - **Reset** restores the defaults. **Copy values** copies the current values as Swift constants.
-- If another app already holds ⌥⌘D, the panel is unavailable and the app logs `cue-tip: hotkey ⌥⌘D unavailable`.
 
 ## Reading pane
 
@@ -92,9 +100,9 @@ The main window lists items grouped by Claude session, with a detail pane, a Spe
 
 ## Hotkeys
 
-All use Control-Option-Command and work with the window closed.
+Shortcuts work with the window closed. Use **Settings → Key Bindings** to record or clear a shortcut, or restore the defaults. Changes take effect immediately and are remembered across launches.
 
-| Action | Keys |
+| Action | Default shortcut |
 |---|---|
 | Play/pause | ⌃⌥⌘P |
 | Skip (stop and mark played) | ⌃⌥⌘N |
@@ -103,8 +111,9 @@ All use Control-Option-Command and work with the window closed.
 | Read clipboard | ⌃⌥⌘V |
 | Toggle floating bar | ⌃⌥⌘B |
 | Focus newest response card | ⌃⌥⌘R |
+| Toggle Glass Tuning | ⌥⌘D |
 
-A hotkey already taken by another app is marked unavailable in the menu.
+Unavailable shortcuts are marked in Settings and beside their menu items.
 
 ## Accessibility prompt
 

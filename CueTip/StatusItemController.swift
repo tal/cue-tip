@@ -3,13 +3,13 @@ import AppKit
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
     private unowned let coordinator: AppCoordinator
-    private let hotkeyResults: [HotkeyAction: HotkeyRegistrationResult]
+    private let hotkeys: HotkeyManager
     private let statusItem: NSStatusItem
     private var playbackToken: ObservationToken?
 
-    init(coordinator: AppCoordinator, hotkeyResults: [HotkeyAction: HotkeyRegistrationResult]) {
+    init(coordinator: AppCoordinator, hotkeys: HotkeyManager) {
         self.coordinator = coordinator
-        self.hotkeyResults = hotkeyResults
+        self.hotkeys = hotkeys
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
@@ -54,13 +54,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         case .paused: playTitle = "Resume"
         case .idle, .loading, .failed: playTitle = "Play"
         }
-        add(to: menu, title(playTitle, for: .playPause), #selector(playPause), enabled: hasPlayable, action: .playPause)
-        add(to: menu, title("Skip", for: .skip), #selector(skip), enabled: hasCurrent, action: .skip)
-        add(to: menu, title("Stop", for: .stop), #selector(stop), enabled: hasCurrent, action: .stop)
+        add(to: menu, title(playTitle, for: .playPause), #selector(playPause), enabled: hasPlayable)
+        add(to: menu, title("Skip", for: .skip), #selector(skip), enabled: hasCurrent)
+        add(to: menu, title("Stop", for: .stop), #selector(stop), enabled: hasCurrent)
         menu.addItem(.separator())
-        add(to: menu, title("Read Clipboard", for: .readClipboard), #selector(readClipboard), action: .readClipboard)
-        add(to: menu, title("Read Selection", for: .readSelection), #selector(readSelection), action: .readSelection)
-        add(to: menu, title("Show voices-in-my-head", for: .toggleFloatingBar), #selector(toggleBar), action: .toggleFloatingBar)
+        add(to: menu, title("Read Clipboard", for: .readClipboard), #selector(readClipboard))
+        add(to: menu, title("Read Selection", for: .readSelection), #selector(readSelection))
+        add(to: menu, title("Show voices-in-my-head", for: .toggleFloatingBar), #selector(toggleBar))
+
+        add(to: menu, title("Glass Tuning…", for: .glassTuning), #selector(toggleGlassTuning))
 
         let speedItem = NSMenuItem(title: "Speed", action: nil, keyEquivalent: "")
         let speedMenu = NSMenu(title: "Speed")
@@ -99,16 +101,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     private func title(_ base: String, for action: HotkeyAction) -> String {
-        switch hotkeyResults[action] {
-        case .registered:
-            return "\(base)  \(HotkeyManager.defaults[action]?.display ?? "")"
-        case .unavailable, .none:
-            return "\(base)  (unavailable)"
-        }
+        guard let binding = hotkeys.binding(for: action) else { return base }
+        let suffix = hotkeys.isRegistered(action) ? binding.display : "(unavailable)"
+        return "\(base)  \(suffix)"
     }
 
     @discardableResult
-    private func add(to menu: NSMenu, _ title: String, _ selector: Selector, enabled: Bool = true, action: HotkeyAction? = nil) -> NSMenuItem {
+    private func add(to menu: NSMenu, _ title: String, _ selector: Selector, enabled: Bool = true) -> NSMenuItem {
         // No keyEquivalent: global hotkeys are shown in the title only.
         let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
         item.target = self
@@ -125,6 +124,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func readClipboard() { coordinator.readClipboard() }
     @objc private func readSelection() { coordinator.readSelection() }
     @objc private func toggleBar() { coordinator.bar.toggle() }
+    @objc private func toggleGlassTuning() { coordinator.bar.toggleGlassTuning() }
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func toggleAutoAdvance() {

@@ -136,6 +136,8 @@ struct GlassUniforms {
     var arcDepth: Float = 16
     var glowStrength: Float = 1
     var _pad2: UInt32 = 0
+    // Haze brightness, haze warmth, surface grain and edge sheen.
+    var background = SIMD4<Float>(0.24, 0, 1, 1)
 }
 
 extension SIMD4 where Scalar == Float {

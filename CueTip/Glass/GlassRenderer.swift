@@ -30,7 +30,7 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
         precondition(MemoryLayout<MaskUniforms>.stride == 96, "MaskUniforms layout drifted from GlassShaderCommon.h")
         precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.brushMode) == 64, "MaskUniforms.brushMode offset")
         precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.arcDepth) == 80, "MaskUniforms.arcDepth offset")
-        precondition(MemoryLayout<GlassUniforms>.stride == 144, "GlassUniforms layout drifted from GlassShaderCommon.h")
+        precondition(MemoryLayout<GlassUniforms>.stride == 160, "GlassUniforms layout drifted from GlassShaderCommon.h")
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.motionMode) == 112, "GlassUniforms.motionMode offset")
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.glowStrength) == 136, "GlassUniforms.glowStrength offset")
         self.device = device
@@ -161,6 +161,8 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
             u.fog = input.fog
             u.frost = input.settings.frost
             u.tint = input.settings.tint
+            u.background = SIMD4(input.settings.hazeBrightness, input.settings.hazeWarmth,
+                                 input.settings.surfaceGrain, input.settings.edgeSheen)
             u.beadDarkness = input.settings.beadDarkness
             u.runningDropFrequency = input.settings.runningDropFrequency
             u.motionMode = input.motion.rawValue

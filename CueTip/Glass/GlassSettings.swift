@@ -1,17 +1,19 @@
 import Foundation
 
 enum GlassParameter: CaseIterable {
-    case rain, dropSize, condensation, frost, tint, rebeadSeconds, beadDarkness, runningDropFrequency
+    case rain, dropSize, condensation, rebeadSeconds, beadDarkness, runningDropFrequency
+    case frost, tint, hazeBrightness, hazeWarmth, surfaceGrain, edgeSheen
     case textSize, upcomingOpacity, glowStrength, arcDepth
     // Notifications (phase 3): not shader inputs
     case peekWidth, cardWidth
 
     enum Group: CaseIterable {
-        case glass, readingPane, notifications
+        case glass, background, readingPane, notifications
 
         var title: String {
             switch self {
             case .glass: return "Glass"
+            case .background: return "Background"
             case .readingPane: return "Reading pane"
             case .notifications: return "Notifications"
             }
@@ -20,7 +22,8 @@ enum GlassParameter: CaseIterable {
 
     var group: Group {
         switch self {
-        case .rain, .dropSize, .condensation, .frost, .tint, .rebeadSeconds, .beadDarkness, .runningDropFrequency: return .glass
+        case .rain, .dropSize, .condensation, .rebeadSeconds, .beadDarkness, .runningDropFrequency: return .glass
+        case .frost, .tint, .hazeBrightness, .hazeWarmth, .surfaceGrain, .edgeSheen: return .background
         case .textSize, .upcomingOpacity, .glowStrength, .arcDepth: return .readingPane
         case .peekWidth, .cardWidth: return .notifications
         }
@@ -31,8 +34,12 @@ enum GlassParameter: CaseIterable {
         case .rain: return "Rain"
         case .dropSize: return "Drop size"
         case .condensation: return "Condensation"
-        case .frost: return "Frost (blur)"
-        case .tint: return "Tint"
+        case .frost: return "Frost"
+        case .tint: return "Backdrop dimming"
+        case .hazeBrightness: return "Haze brightness"
+        case .hazeWarmth: return "Haze warmth"
+        case .surfaceGrain: return "Surface grain"
+        case .edgeSheen: return "Edge sheen"
         case .rebeadSeconds: return "Rebead time (s)"
         case .beadDarkness: return "Bead darkness"
         case .runningDropFrequency: return "Running drops"
@@ -50,6 +57,10 @@ enum GlassParameter: CaseIterable {
         case .rain, .condensation, .frost, .runningDropFrequency: return 0...1
         case .dropSize: return 0.25...1
         case .tint: return 0...0.6
+        case .hazeBrightness: return 0...0.4
+        case .hazeWarmth: return -1...1
+        case .surfaceGrain: return 0...2
+        case .edgeSheen: return 0...2
         case .rebeadSeconds: return 1...30
         case .beadDarkness: return 0.4...1
         case .textSize: return 14...30
@@ -68,6 +79,10 @@ enum GlassParameter: CaseIterable {
         case .condensation: return "glass.condensation"
         case .frost: return "glass.frost"
         case .tint: return "glass.tint"
+        case .hazeBrightness: return "glass.hazeBrightness"
+        case .hazeWarmth: return "glass.hazeWarmth"
+        case .surfaceGrain: return "glass.surfaceGrain"
+        case .edgeSheen: return "glass.edgeSheen"
         case .rebeadSeconds: return "glass.rebeadSeconds"
         case .beadDarkness: return "glass.beadDarkness"
         case .runningDropFrequency: return "glass.runningDropFrequency"
@@ -87,6 +102,10 @@ enum GlassParameter: CaseIterable {
         case .condensation: return "condensation"
         case .frost: return "frost"
         case .tint: return "tint"
+        case .hazeBrightness: return "hazeBrightness"
+        case .hazeWarmth: return "hazeWarmth"
+        case .surfaceGrain: return "surfaceGrain"
+        case .edgeSheen: return "edgeSheen"
         case .rebeadSeconds: return "rebeadSeconds"
         case .beadDarkness: return "beadDarkness"
         case .runningDropFrequency: return "runningDropFrequency"
@@ -119,6 +138,10 @@ struct GlassSettings: Equatable {
     var rebeadSeconds: Float = 7
     var beadDarkness: Float = 0.80
     var runningDropFrequency: Float = 0.5
+    var hazeBrightness: Float = 0.24
+    var hazeWarmth: Float = 0
+    var surfaceGrain: Float = 1
+    var edgeSheen: Float = 1
     // Reading pane (phase 2)
     var textSize: Float = 17
     var upcomingOpacity: Float = 0.74
@@ -141,6 +164,10 @@ struct GlassSettings: Equatable {
             case .condensation: return condensation
             case .frost: return frost
             case .tint: return tint
+            case .hazeBrightness: return hazeBrightness
+            case .hazeWarmth: return hazeWarmth
+            case .surfaceGrain: return surfaceGrain
+            case .edgeSheen: return edgeSheen
             case .rebeadSeconds: return rebeadSeconds
             case .beadDarkness: return beadDarkness
             case .runningDropFrequency: return runningDropFrequency
@@ -160,6 +187,10 @@ struct GlassSettings: Equatable {
             case .condensation: condensation = v
             case .frost: frost = v
             case .tint: tint = v
+            case .hazeBrightness: hazeBrightness = v
+            case .hazeWarmth: hazeWarmth = v
+            case .surfaceGrain: surfaceGrain = v
+            case .edgeSheen: edgeSheen = v
             case .rebeadSeconds: rebeadSeconds = v
             case .beadDarkness: beadDarkness = v
             case .runningDropFrequency: runningDropFrequency = v

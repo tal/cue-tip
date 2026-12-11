@@ -29,12 +29,17 @@ enum APIKey: String {
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let paneDefaultsKey = "settings.selectedPane"
+    private static let contentWidth: CGFloat = 520
+    private static let standardHeight: CGFloat = 244
+    private static let bindingsHeight: CGFloat = 454
     private let panes = SettingsTabViewController()
     private let apiKeys = NSHostingController(rootView: AnyView(APIKeysSettingsView().id(UUID())))
+    private let hotkeys: HotkeyManager
 
-    init(playback: PlaybackController) {
-        let contentSize = NSSize(width: 520, height: 244)
-        let window = NSWindow(
+    init(playback: PlaybackController, hotkeys: HotkeyManager) {
+        self.hotkeys = hotkeys
+        let contentSize = NSSize(width: Self.contentWidth, height: Self.standardHeight)
+        let window = SettingsWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable],
             backing: .buffered,
@@ -50,6 +55,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         addPane(apiKeys, title: "API Keys", icon: "key.horizontal")
         addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback)),
                 title: "Playback", icon: "waveform")
+        let keyBindings = NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys))
+        addPane(keyBindings, title: "Key Bindings", icon: "keyboard")
+        window.recordKey = { [weak hotkeys] event in hotkeys?.record(event) ?? false }
+        panes.onSelection = { [weak self, weak keyBindings] item in
+            guard let self else { return }
+            hotkeys.cancelRecording()
+            updateWindow(for: item, showingBindings: item?.viewController === keyBindings)
+        }
 
         let toolbar = NSToolbar(identifier: "CueTip.Settings")
         toolbar.allowsUserCustomization = false
@@ -64,8 +77,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         if panes.tabViewItems.indices.contains(lastPane) {
             panes.selectedTabViewItemIndex = lastPane
         }
-        window.title = panes.tabView.selectedTabViewItem?.label ?? "cue-tip Settings"
-        window.setContentSize(contentSize)
+        let selected = panes.tabView.selectedTabViewItem
+        updateWindow(for: selected, showingBindings: selected?.viewController === keyBindings)
         window.center()
     }
 
@@ -80,7 +93,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        hotkeys.cancelRecording()
         UserDefaults.standard.set(panes.selectedTabViewItemIndex, forKey: Self.paneDefaultsKey)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        hotkeys.cancelRecording()
+    }
+
+    private func updateWindow(for item: NSTabViewItem?, showingBindings: Bool) {
+        guard let window else { return }
+        window.title = item?.label ?? "cue-tip Settings"
+        let height = showingBindings ? Self.bindingsHeight : Self.standardHeight
+        let size = NSSize(width: Self.contentWidth, height: height)
+        let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        let origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        window.setFrame(NSRect(origin: origin, size: frame.size), display: window.isVisible)
     }
 
     private func addPane(_ controller: NSViewController, title: String, icon: String) {
@@ -93,9 +121,73 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 }
 
 private final class SettingsTabViewController: NSTabViewController {
+    var onSelection: ((NSTabViewItem?) -> Void)?
+
     override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         super.tabView(tabView, didSelect: tabViewItem)
-        if let tabViewItem { view.window?.title = tabViewItem.label }
+        onSelection?(tabViewItem)
+    }
+}
+
+private final class SettingsWindow: NSWindow {
+    var recordKey: ((NSEvent) -> Bool)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, recordKey?(event) == true { return }
+        super.sendEvent(event)
+    }
+}
+
+private struct KeyBindingsSettingsView: View {
+    @ObservedObject var hotkeys: HotkeyManager
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(HotkeyAction.allCases, id: \.self) { action in
+                    LabeledContent(action.title) {
+                        let binding = hotkeys.binding(for: action)
+                        let isRecording = hotkeys.recording == action
+                        HStack(spacing: 8) {
+                            if binding != nil && !hotkeys.isRegistered(action) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .foregroundStyle(.orange)
+                                    .help("Shortcut unavailable")
+                                    .accessibilityLabel("Shortcut unavailable")
+                            }
+                            Button {
+                                if isRecording {
+                                    hotkeys.cancelRecording()
+                                } else {
+                                    hotkeys.beginRecording(action)
+                                }
+                            } label: {
+                                Text(isRecording ? "Press keys…" : binding?.display ?? "Record Shortcut")
+                                    .frame(width: 114)
+                            }
+                            .accessibilityLabel("Shortcut for \(action.title)")
+                            .accessibilityValue(isRecording ? "Recording" : binding?.display ?? "None")
+
+                            Button("Clear") { hotkeys.clear(action) }
+                                .disabled(binding == nil)
+                                .accessibilityLabel("Clear shortcut for \(action.title)")
+                        }
+                    }
+                }
+            } footer: {
+                Text(hotkeys.message ?? (hotkeys.recording == nil
+                     ? "Shortcuts work even when cue-tip is in the background."
+                     : "Press Escape to cancel recording."))
+                    .foregroundStyle(hotkeys.message == nil ? Color.secondary : Color.orange)
+            }
+
+            HStack {
+                Spacer()
+                Button("Restore Defaults") { hotkeys.restoreDefaults() }
+                    .disabled(!hotkeys.hasOverrides)
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

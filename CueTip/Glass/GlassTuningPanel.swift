@@ -128,17 +128,26 @@ import AppKit
         buttons.spacing = 8
         stack.addArrangedSubview(buttons)
 
-        let content = NSView()
-        content.addSubview(stack)
+        let document = GlassTuningDocumentView()
+        document.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            content.widthAnchor.constraint(equalToConstant: 380),
+            stack.topAnchor.constraint(equalTo: document.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            document.widthAnchor.constraint(equalToConstant: 380),
         ])
-        panel.contentView = content
-        panel.setContentSize(content.fittingSize)
+        document.setFrameSize(document.fittingSize)
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.documentView = document
+        panel.contentView = scroll
+        let maxHeight = min(600, (NSScreen.main?.visibleFrame.height ?? 660) - 60)
+        panel.setContentSize(NSSize(width: document.frame.width, height: min(maxHeight, document.frame.height)))
     }
 
     private func refresh(_ settings: GlassSettings) {
@@ -171,4 +180,8 @@ import AppKit
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(store.settings.swiftConstantsString(), forType: .string)
     }
+}
+
+private final class GlassTuningDocumentView: NSView {
+    override var isFlipped: Bool { true }
 }

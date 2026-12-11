@@ -45,7 +45,7 @@ struct MaskUniforms {
     uint   _pad2;          // 92
 };
 
-// 144 bytes, stride 144, alignment 16
+// 160 bytes, stride 160, alignment 16
 struct GlassUniforms {
     float4 textBand;              //   0  scroll view rect in pane space (x,y,w,h); band = [y, y+h]
     float4 wordRect;              //  16  current word rect, pane space; used only when wordMode == ON
@@ -74,10 +74,11 @@ struct GlassUniforms {
     float  arcDepth;              // 132  wiper arc depth, pts (default 16)
     float  glowStrength;          // 136  word glow multiplier, 0…2 (default 1)
     uint   _pad2;                 // 140
+    float4 background;           // 144  haze brightness, haze warmth, surface grain and edge sheen
 };
 
 static_assert(sizeof(MaskUniforms) == 96, "MaskUniforms must be 96 bytes to match GlassUniforms.swift");
-static_assert(sizeof(GlassUniforms) == 144, "GlassUniforms must be 144 bytes to match GlassUniforms.swift");
+static_assert(sizeof(GlassUniforms) == 160, "GlassUniforms must be 160 bytes to match GlassUniforms.swift");
 
 // ---- Helpers. All `static inline`: this header is included by two .metal files. ----
 // Hashes stay in float (never half): they rely on fract() of large products.
