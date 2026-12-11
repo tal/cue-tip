@@ -62,13 +62,13 @@ final class GlassController {
     // MARK: Installation
 
     /// Call before the content column is added, so the glass and grip sit below it.
-    func install(in effect: NSVisualEffectView, textBand: NSView) {
+    func install(in effect: NSVisualEffectView, textBand: NSView, gripTopInset: CGFloat) {
         self.effect = effect
         textBandView = textBand
 
         effect.addSubview(grip, positioned: .below, relativeTo: nil)
         NSLayoutConstraint.activate([
-            grip.topAnchor.constraint(equalTo: effect.topAnchor),
+            grip.topAnchor.constraint(equalTo: effect.topAnchor, constant: gripTopInset),
             grip.heightAnchor.constraint(equalToConstant: GlassMetrics.gripHitHeight),
             grip.widthAnchor.constraint(equalToConstant: GlassMetrics.gripHitWidth),
             grip.centerXAnchor.constraint(equalTo: effect.centerXAnchor),

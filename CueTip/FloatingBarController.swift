@@ -39,11 +39,10 @@ private final class FloatingBarPanel: NSPanel {
 final class FloatingBarController: NSObject, NSWindowDelegate {
     private static let originDefaultsKey = "floatingBarOrigin"
     private static let panelSize = NSSize(width: 660, height: 300)
-    /// Text box insets from the pane edges (rainglass-queue.html `#text`: 30/30/30/62, a 600 x 208 box).
-    private static let textInsets = NSEdgeInsets(top: 30, left: 30, bottom: 62, right: 30)
-    /// Controls bar (`#bar`: 16pt sides, 12pt from the bottom, 38pt tall).
-    private static let barInsets = NSEdgeInsets(top: 0, left: 16, bottom: 12, right: 16)
-    private static let barHeight: CGFloat = 38
+    private static let outerInset: CGFloat = 18
+    private static let headerHeight = GlassMetrics.gripHitHeight
+    private static let barHeight: CGFloat = 30
+    private static let rowSpacing: CGFloat = 4
     private static let defaultTopInset: CGFloat = 80
     private static let messageLifetime: TimeInterval = 4
     private static let idleStatusText = "Nothing playing"
@@ -401,6 +400,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         tagRow.spacing = 8
         let controls = NSStackView(views: [playPauseButton, skipButton, stopButton, statusLabel, slowerButton, rateLabel, fasterButton, voicePopUp])
         controls.orientation = .horizontal
+        controls.distribution = .fill
         controls.spacing = 6
         controls.setCustomSpacing(12, after: stopButton)
         controls.setCustomSpacing(12, after: statusLabel)
@@ -408,24 +408,28 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
 
         tagRow.translatesAutoresizingMaskIntoConstraints = false
         controls.translatesAutoresizingMaskIntoConstraints = false
-        glass.install(in: effect, textBand: scroll)
+        glass.install(in: effect, textBand: scroll, gripTopInset: Self.outerInset)
         effect.addSubview(scroll)
         effect.addSubview(tagRow)
         effect.addSubview(controls)
-        let text = Self.textInsets
-        let bar = Self.barInsets
+        let content = NSLayoutGuide()
+        effect.addLayoutGuide(content)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: text.left),
-            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -text.right),
-            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: text.top),
-            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -text.bottom),
+            content.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: Self.outerInset),
+            content.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -Self.outerInset),
+            content.topAnchor.constraint(equalTo: effect.topAnchor, constant: Self.outerInset),
+            content.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -Self.outerInset),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.headerHeight + Self.rowSpacing),
+            scroll.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -Self.rowSpacing),
             // Header sits in the strip above the text box, left of the drag grip.
-            tagRow.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: text.left),
+            tagRow.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             tagRow.trailingAnchor.constraint(lessThanOrEqualTo: effect.centerXAnchor, constant: -GlassMetrics.gripHitWidth / 2 - 8),
-            tagRow.centerYAnchor.constraint(equalTo: effect.topAnchor, constant: text.top / 2),
-            controls.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: bar.left),
-            controls.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -bar.right),
-            controls.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -bar.bottom),
+            tagRow.centerYAnchor.constraint(equalTo: content.topAnchor, constant: Self.headerHeight / 2),
+            controls.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            controls.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            controls.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             controls.heightAnchor.constraint(equalToConstant: Self.barHeight),
         ])
     }

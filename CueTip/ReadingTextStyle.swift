@@ -37,13 +37,8 @@ struct ReadingWordLook: Equatable {
 
 /// Typography and per-state colours of the reading pane (rainglass-queue.html `.flow` / `.w`).
 ///
-/// Avenir Next (system-installed) at the tuned size, falling back to the system font. Line height is 36/22 of the
-/// size, with the glyph box centred in the line like CSS half-leading. Tracking is a little loose.
+/// Avenir Next at its natural line height and letter spacing, with the system font as a fallback.
 struct ReadingTextStyle {
-    static let referenceSize: CGFloat = 22
-    static let referenceLineHeight: CGFloat = 36
-    /// Tracking in em.
-    static let trackingEm: CGFloat = 0.01
     static let fadeDuration: TimeInterval = 0.25
     static let fontName = "AvenirNext-Regular"
 
@@ -62,26 +57,21 @@ struct ReadingTextStyle {
     let lineHeight: CGFloat
     /// Height of the ascender-to-descender box, centred in each line. Used for word and line rects.
     let glyphBoxHeight: CGFloat
-    let baselineOffset: CGFloat
-    let kern: CGFloat
 
     init(size: CGFloat, upcomingOpacity: CGFloat) {
         self.size = size
         self.upcomingOpacity = upcomingOpacity
         let font = NSFont(name: Self.fontName, size: size) ?? .systemFont(ofSize: size)
         self.font = font
-        lineHeight = (Self.referenceLineHeight * size / Self.referenceSize).rounded()
-        let natural = NSLayoutManager().defaultLineHeight(for: font)
-        baselineOffset = max(0, (lineHeight - natural) / 2)
+        lineHeight = NSLayoutManager().defaultLineHeight(for: font)
         glyphBoxHeight = min(lineHeight, (font.ascender - font.descender).rounded())
-        kern = Self.trackingEm * size
     }
 
     init(settings: GlassSettings) {
         self.init(size: CGFloat(settings.textSize), upcomingOpacity: CGFloat(settings.upcomingOpacity))
     }
 
-    /// Font, paragraph and tracking for the whole text, with every word in the upcoming look.
+    /// Font and paragraph style for the whole text, with every word in the upcoming look.
     var baseAttributes: [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = lineHeight
@@ -90,8 +80,6 @@ struct ReadingTextStyle {
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .paragraphStyle: paragraph,
-            .kern: kern,
-            .baselineOffset: baselineOffset,
         ]
         attributes.merge(look(for: .upcoming).attributes) { _, new in new }
         return attributes

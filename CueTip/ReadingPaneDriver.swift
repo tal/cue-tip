@@ -4,8 +4,8 @@ import QuartzCore
 /// The reading pane's scroll view: no visible scroller, a top/bottom edge fade, and hooks for wheel scrolling
 /// (pauses auto-follow) and layout (re-measures the words when the width changes).
 final class ReadingScrollView: NSScrollView {
-    static let topFade: CGFloat = 14
-    static let bottomFade: CGFloat = 18
+    static let topFade: CGFloat = 6
+    static let bottomFade: CGFloat = 8
 
     var onUserScroll: (() -> Void)?
     var onLayout: (() -> Void)?

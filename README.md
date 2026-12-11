@@ -24,7 +24,7 @@ Reading-text controls on the same panel:
 
 | Control | Range (default) | Effect |
 |---|---|---|
-| Text size (pt) | 16–30 (22) | Avenir Next size; line height scales with it (36pt at 22pt) |
+| Text size (pt) | 14–30 (17) | Avenir Next size, with the font’s natural line height |
 | Upcoming opacity | 0.4–1 (0.74) | White opacity of words not yet spoken |
 | Glow strength | 0–2 (1) | Warm glow behind the current word (only while playing) |
 | Wiper arc (pt) | 0–32 (16) | Curve of the line wiper's leading edge |

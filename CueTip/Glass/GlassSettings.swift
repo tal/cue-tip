@@ -52,7 +52,7 @@ enum GlassParameter: CaseIterable {
         case .tint: return 0...0.6
         case .rebeadSeconds: return 1...30
         case .beadDarkness: return 0.4...1
-        case .textSize: return 16...30
+        case .textSize: return 14...30
         case .upcomingOpacity: return 0.4...1
         case .glowStrength: return 0...2
         case .arcDepth: return 0...32
@@ -120,7 +120,7 @@ struct GlassSettings: Equatable {
     var beadDarkness: Float = 0.80
     var runningDropFrequency: Float = 0.5
     // Reading pane (phase 2)
-    var textSize: Float = 22
+    var textSize: Float = 17
     var upcomingOpacity: Float = 0.74
     var glowStrength: Float = 1
     var arcDepth: Float = 16
