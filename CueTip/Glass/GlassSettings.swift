@@ -4,7 +4,7 @@ enum GlassParameter: CaseIterable {
     case rain, dropSize, condensation, frost, tint, rebeadSeconds, beadDarkness, runningDropFrequency
     case textSize, upcomingOpacity, glowStrength, arcDepth
     // Notifications (phase 3): not shader inputs
-    case peekWidth, tuckDelay, cardWidth
+    case peekWidth, cardWidth
 
     enum Group: CaseIterable {
         case glass, readingPane, notifications
@@ -22,7 +22,7 @@ enum GlassParameter: CaseIterable {
         switch self {
         case .rain, .dropSize, .condensation, .frost, .tint, .rebeadSeconds, .beadDarkness, .runningDropFrequency: return .glass
         case .textSize, .upcomingOpacity, .glowStrength, .arcDepth: return .readingPane
-        case .peekWidth, .tuckDelay, .cardWidth: return .notifications
+        case .peekWidth, .cardWidth: return .notifications
         }
     }
 
@@ -41,7 +41,6 @@ enum GlassParameter: CaseIterable {
         case .glowStrength: return "Glow strength"
         case .arcDepth: return "Wiper arc (pt)"
         case .peekWidth: return "Peek width (pt)"
-        case .tuckDelay: return "Tuck delay (s)"
         case .cardWidth: return "Card width (pt)"
         }
     }
@@ -58,7 +57,6 @@ enum GlassParameter: CaseIterable {
         case .glowStrength: return 0...2
         case .arcDepth: return 0...32
         case .peekWidth: return 30...160
-        case .tuckDelay: return 1...15
         case .cardWidth: return 280...440
         }
     }
@@ -78,7 +76,6 @@ enum GlassParameter: CaseIterable {
         case .glowStrength: return "glass.glowStrength"
         case .arcDepth: return "glass.arcDepth"
         case .peekWidth: return "glass.peekWidth"
-        case .tuckDelay: return "glass.tuckDelay"
         case .cardWidth: return "glass.cardWidth"
         }
     }
@@ -98,7 +95,6 @@ enum GlassParameter: CaseIterable {
         case .glowStrength: return "glowStrength"
         case .arcDepth: return "arcDepth"
         case .peekWidth: return "peekWidth"
-        case .tuckDelay: return "tuckDelay"
         case .cardWidth: return "cardWidth"
         }
     }
@@ -107,7 +103,7 @@ enum GlassParameter: CaseIterable {
 
     func format(_ value: Float) -> String {
         switch self {
-        case .rebeadSeconds, .textSize, .arcDepth, .tuckDelay: return String(format: "%.1f", value)
+        case .rebeadSeconds, .textSize, .arcDepth: return String(format: "%.1f", value)
         case .peekWidth, .cardWidth: return String(format: "%.0f", value)
         default: return String(format: "%.2f", value)
         }
@@ -130,7 +126,6 @@ struct GlassSettings: Equatable {
     var arcDepth: Float = 16
     // Notifications (phase 3)
     var peekWidth: Float = 68
-    var tuckDelay: Float = 4.5
     var cardWidth: Float = 340
     var lineWiper: GlassFeature = .on
 
@@ -154,7 +149,6 @@ struct GlassSettings: Equatable {
             case .glowStrength: return glowStrength
             case .arcDepth: return arcDepth
             case .peekWidth: return peekWidth
-            case .tuckDelay: return tuckDelay
             case .cardWidth: return cardWidth
             }
         }
@@ -174,7 +168,6 @@ struct GlassSettings: Equatable {
             case .glowStrength: glowStrength = v
             case .arcDepth: arcDepth = v
             case .peekWidth: peekWidth = v
-            case .tuckDelay: tuckDelay = v
             case .cardWidth: cardWidth = v
             }
         }

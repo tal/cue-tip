@@ -7,12 +7,7 @@ struct ProjectIdentity {
     let color: NSColor
 }
 
-struct ThreadIdentity {
-    let label: String
-    let color: NSColor
-}
-
-/// Stable per-project and per-thread colours/labels, assigned on first sight and persisted forever.
+/// Project colours and thread labels are assigned on first sight and persisted.
 @MainActor
 final class ProjectPalette {
     static let shared = ProjectPalette()
@@ -31,7 +26,7 @@ final class ProjectPalette {
 
     private static let clipboardKey = "clipboard"
     private static let projectHexes = ["#ffb547", "#4fd1c5", "#b49cff"]
-    private static let threadHexes = ["#ffffff", "#ff6fa3", "#4f9dff", "#9be15d"]
+    private static let turnHexes = ["#ff6fa3", "#4f9dff", "#9be15d"]
     private static let greyHex = "#9aa6b2"
 
     private let defaults: UserDefaults
@@ -66,31 +61,24 @@ final class ProjectPalette {
         return ProjectIdentity(key: key, name: rec.name, abbreviation: rec.abbreviation, color: Self.color(hex: hex))
     }
 
-    func thread(forSession session: String?, in project: ProjectIdentity) -> ThreadIdentity {
-        guard let session, !session.isEmpty else {
-            return ThreadIdentity(label: "—", color: Self.color(hex: Self.threadHexes[0]))
-        }
+    func threadLabel(forSession session: String?, in project: ProjectIdentity) -> String {
+        guard let session, !session.isEmpty else { return "—" }
         guard var rec = stored.projects[project.key] else {
-            // Clipboard or unknown project: no persisted record, treat as the first thread.
-            return ThreadIdentity(label: "thread 1", color: Self.color(hex: Self.threadHexes[0]))
+            return "thread 1"
         }
-        var index = rec.sessions.firstIndex(of: session)
-        if index == nil {
-            rec.sessions.append(session)
-            stored.projects[project.key] = rec
-            save()
-            index = rec.sessions.count - 1
+        if let index = rec.sessions.firstIndex(of: session) {
+            return "thread \(index + 1)"
         }
-        let i = index!
-        return ThreadIdentity(label: "thread \(i + 1)", color: Self.threadColor(index: i))
+        rec.sessions.append(session)
+        stored.projects[project.key] = rec
+        save()
+        return "thread \(rec.sessions.count)"
     }
 
     // MARK: - Colours
 
-    private static func threadColor(index: Int) -> NSColor {
-        if index < threadHexes.count { return color(hex: threadHexes[index]) }
-        let hue = (Double(index) * 137.508).truncatingRemainder(dividingBy: 360) / 360
-        return NSColor(hue: hue, saturation: 0.55, brightness: 0.95, alpha: 1)
+    static func turnColor(index: Int) -> NSColor {
+        color(hex: turnHexes[index % turnHexes.count])
     }
 
     private func nextProjectHex() -> String {

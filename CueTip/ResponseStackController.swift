@@ -1,35 +1,14 @@
 import AppKit
 
-/// Where a response card is in its life (rainglass-queue.html `.note` classes).
-enum CardPhase: Equatable {
-    /// Off the right edge, fading in. Moves on to `.full` (a new arrival) or `.peeking` (a returning card).
-    case entering
-    /// Fully shown, until `tuckDelay` runs out.
-    case full
-    /// Tucked: only `peekWidth` shows at the right edge.
-    case peeking
-    /// Tucked but hovered or focused: about `peekWidth + 96` shows.
-    case revealed
-    /// Sliding off the right edge and fading; the panel closes when it ends.
-    case leaving
-}
-
-/// Whether the pointer is on a card.
-enum CardHover: Equatable { case inside, outside }
-
-/// Whether a full card's tuck delay has run out while it was hovered or focused (it tucks once both end).
-enum CardTuck: Equatable { case waiting, due }
-
-/// The stack of queued-response cards at the top right of the pane's screen: one floating panel per waiting
-/// response (not the pane's current item, and unplayed or paused), newest on top, at most six. Clicking a card opens
-/// it in the pane through `PlaybackController.resume(_:)`.
+/// The stack of recent waiting responses at the top right of the pane's screen, newest on top.
+/// Clicking a card opens it in the pane through `PlaybackController.resume(_:)`.
 @MainActor
 final class ResponseStackController {
     private static let maxCards = 6
+    private static let maxCardsPerProject = 3
+    private static let cardLifetime: TimeInterval = 45
     private static let topInset: CGFloat = 38
     private static let gap: CGFloat = 10
-    private static let fullRightInset: CGFloat = 14
-    private static let revealExtra: CGFloat = 96
     private static let slideDuration: TimeInterval = 0.7
     private static let reflowDuration: TimeInterval = 0.45
     private static let fadeDuration: TimeInterval = 0.3
@@ -39,29 +18,30 @@ final class ResponseStackController {
 
     private enum Motion { case animated, snap }
     private enum MotionPreference { case full, reduced }
+    private enum CardPosition { case offscreen, tucked, expanded }
 
     private final class Card {
         let panel: ResponseCardPanel
-        var phase: CardPhase
-        var hover: CardHover = .outside
-        var tuck: CardTuck = .waiting
-        var tuckTask: Task<Void, Never>?
         var targetFrame: NSRect = .zero
         var targetAlpha: CGFloat = 0
 
-        init(panel: ResponseCardPanel, phase: CardPhase) {
+        init(panel: ResponseCardPanel) {
             self.panel = panel
-            self.phase = phase
         }
     }
 
-    /// Per-item text that only changes when the item's text changes (title, preview, word counts).
+    /// Per-item title and word counts, reused while the item's text stays the same.
     private struct TextCache {
         let original: String
         let title: String
         let preview: String
         let spoken: String
         let estimateAtRate1: TimeInterval
+    }
+
+    private struct Turn {
+        let project: ProjectIdentity
+        let index: Int
     }
 
     private let store: QueueStore
@@ -75,8 +55,11 @@ final class ResponseStackController {
     private var order: [UUID] = []
     private var leavingCards: [ObjectIdentifier: Card] = [:]
     private var arrivals: Set<UUID> = []
+    private var turns: [UUID: Turn] = [:]
+    private var nextTurnIndex: [String: Int] = [:]
     private var textCache: [UUID: TextCache] = [:]
     private var focusedID: UUID?
+    private var hoveredID: UUID?
     private var syncScheduled = false
 
     private var storeToken: ObservationToken?
@@ -86,6 +69,7 @@ final class ResponseStackController {
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var ageTimer: Timer?
+    private var expiryTimer: Timer?
     private var lastCardWidth: Float
     private var lastPeekWidth: Float
 
@@ -97,10 +81,19 @@ final class ResponseStackController {
         lastCardWidth = settingsStore.settings.cardWidth
         lastPeekWidth = settingsStore.settings.peekWidth
 
+        for item in store.items { recordTurn(for: item) }
         storeToken = store.addObserver { [weak self] change in
             guard let self else { return }
-            if case .inserted(let id) = change { self.arrivals.insert(id) }
-            if case .removed(let id) = change { self.textCache[id] = nil }
+            switch change {
+            case .inserted(let id):
+                if let item = self.store.item(id) { self.recordTurn(for: item) }
+                self.arrivals.insert(id)
+            case .removed(let id):
+                self.turns[id] = nil
+                self.textCache[id] = nil
+            case .updated:
+                break
+            }
             self.scheduleSync()
         }
         playbackToken = playback.addObserver { [weak self] event in
@@ -125,7 +118,7 @@ final class ResponseStackController {
             return event
         }
         let timer = Timer(timeInterval: Self.ageRefreshInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshContents() }
+            MainActor.assumeIsolated { self?.sync() }
         }
         RunLoop.main.add(timer, forMode: .common)
         ageTimer = timer
@@ -136,6 +129,8 @@ final class ResponseStackController {
     func shutdown() {
         ageTimer?.invalidate()
         ageTimer = nil
+        expiryTimer?.invalidate()
+        expiryTimer = nil
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
         globalMouseMonitor = nil
@@ -145,7 +140,7 @@ final class ResponseStackController {
         storeToken = nil
         playbackToken = nil
         settingsToken = nil
-        for card in cards.values { card.tuckTask?.cancel(); card.panel.orderOut(nil) }
+        for card in cards.values { card.panel.orderOut(nil) }
         cards.removeAll()
         order.removeAll()
     }
@@ -165,17 +160,17 @@ final class ResponseStackController {
 
     private func focus(_ id: UUID) {
         guard let card = cards[id] else { return }
-        if let previous = focusedID, previous != id, let old = cards[previous] {
+        let previous = focusedID
+        focusedID = id
+        if let previous, previous != id, let old = cards[previous] {
             old.panel.setFocus(.unfocused)
             old.panel.keyPolicy = .clickOnly
-            settle(old)
         }
-        focusedID = id
+        hoveredID = nil
         card.panel.keyPolicy = .keyboardFocus
         card.panel.setFocus(.focused)
         card.panel.orderFrontRegardless()
         card.panel.makeKey()
-        if card.phase == .peeking { card.phase = .revealed }
         layout(.animated)
         NSAccessibility.post(element: card.panel.cardView, notification: .focusedUIElementChanged)
     }
@@ -206,7 +201,6 @@ final class ResponseStackController {
             card.panel.orderOut(nil)
             card.panel.orderFrontRegardless()
         }
-        settle(card)
         layout(.animated)
     }
 
@@ -220,6 +214,7 @@ final class ResponseStackController {
     // MARK: Opening
 
     private func open(_ id: UUID) {
+        if hoveredID == id { hoveredID = nil }
         if focusedID == id { resignFocus() }
         if let card = cards[id] {
             cards[id] = nil
@@ -232,6 +227,13 @@ final class ResponseStackController {
 
     // MARK: Sync with the store
 
+    private func recordTurn(for item: QueueItem) {
+        let project = palette.project(forDirectory: item.projectDir)
+        let index = nextTurnIndex[project.key, default: 0]
+        turns[item.id] = Turn(project: project, index: index)
+        nextTurnIndex[project.key] = index + 1
+    }
+
     private func scheduleSync() {
         guard !syncScheduled else { return }
         syncScheduled = true
@@ -243,12 +245,13 @@ final class ResponseStackController {
         }
     }
 
-    private func waitingItems() -> [QueueItem] {
+    private func waitingItems() -> [(item: QueueItem, turn: Turn)] {
         let current = playback.currentItemID
-        return store.items.enumerated()
+        let cutoff = Date().addingTimeInterval(-Self.cardLifetime)
+        let recent = store.items.enumerated()
             .filter { pair in
                 let item = pair.element
-                guard item.id != current else { return false }
+                guard item.id != current, item.createdAt > cutoff else { return false }
                 switch item.playState {
                 case .unplayed, .paused: return true
                 case .playing, .played: return false
@@ -258,15 +261,38 @@ final class ResponseStackController {
                 if a.element.createdAt != b.element.createdAt { return a.element.createdAt > b.element.createdAt }
                 return a.offset > b.offset
             }
-            .prefix(Self.maxCards)
-            .map(\.element)
+        var counts: [String: Int] = [:]
+        var waiting: [(item: QueueItem, turn: Turn)] = []
+        for (_, item) in recent {
+            guard let turn = turns[item.id] else { continue }
+            let project = turn.project.key
+            guard counts[project, default: 0] < Self.maxCardsPerProject else { continue }
+            counts[project, default: 0] += 1
+            waiting.append((item, turn))
+            if waiting.count == Self.maxCards { break }
+        }
+        return waiting
+    }
+
+    private func scheduleExpiry(of oldest: QueueItem?) {
+        expiryTimer?.invalidate()
+        expiryTimer = nil
+        guard let oldest else { return }
+        let deadline = oldest.createdAt.addingTimeInterval(Self.cardLifetime)
+        let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sync() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        expiryTimer = timer
     }
 
     private func sync() {
         let waiting = waitingItems()
-        let ids = Set(waiting.map(\.id))
+        let ids = waiting.map { $0.item.id }
+        let visible = Set(ids)
+        if let hoveredID, !visible.contains(hoveredID) { self.hoveredID = nil }
 
-        for (id, card) in cards where !ids.contains(id) {
+        for (id, card) in cards where !visible.contains(id) {
             if focusedID == id { resignFocus() }
             cards[id] = nil
             leave(card)
@@ -274,22 +300,23 @@ final class ResponseStackController {
 
         var announcements: [String] = []
         var slotTop = currentGeometry().area.maxY - Self.topInset
-        for item in waiting {
-            let content = content(for: item)
+        for (item, turn) in waiting {
+            let content = content(for: item, turn: turn)
             if let card = cards[item.id] {
                 if card.panel.cardView.content != content { card.panel.apply(content) }
             } else {
                 let isArrival = arrivals.contains(item.id) && item.playState == .unplayed
-                makeCard(for: item, content: content, startPhase: isArrival ? .full : .peeking, cardTop: slotTop)
+                makeCard(for: item, content: content, cardTop: slotTop)
                 if isArrival {
-                    announcements.append("New Claude response from \(content.projectName): \(content.title)")
+                    announcements.append("New Claude response from \(content.projectName): \(texts(for: item).title)")
                 }
             }
-            if let card = cards[item.id] { slotTop -= card.panel.cardSize.height + Self.gap }
+            slotTop -= ResponseCardView.cardHeight + Self.gap
         }
         arrivals.removeAll()
-        order = waiting.map(\.id)
+        order = ids
         layout(.animated)
+        scheduleExpiry(of: waiting.last?.item)
 
         for text in announcements {
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
@@ -301,41 +328,35 @@ final class ResponseStackController {
 
     /// `cardTop` is the card's own slot in the new order, so a returning card enters from the right edge at its
     /// slot instead of sliding down across the stack from the top.
-    private func makeCard(for item: QueueItem, content: ResponseCardContent, startPhase: CardPhase, cardTop: CGFloat) {
+    private func makeCard(for item: QueueItem, content: ResponseCardContent, cardTop: CGFloat) {
         let width = CGFloat(settingsStore.settings.cardWidth)
         let panel = ResponseCardPanel(itemID: item.id, content: content, cardWidth: width)
         let id = item.id
         panel.cardView.onPress = { [weak self] in self?.open(id) }
-        panel.cardView.onHover = { [weak self] inside in self?.setHover(inside ? .inside : .outside, for: id) }
         panel.onKeyCommand = { [weak self] command in self?.handleKey(command, from: id) }
         panel.onResignKey = { [weak self] in self?.panelResignedKey(id) }
         panel.ignoresMouseEvents = true
 
-        let card = Card(panel: panel, phase: .entering)
+        let card = Card(panel: panel)
         cards[id] = card
 
-        // Start just off the right edge, invisible, then move to the starting phase.
         let geometry = currentGeometry()
-        let start = frame(for: card, phase: .entering, cardTop: cardTop, geometry: geometry)
+        let start = frame(for: panel, position: .offscreen, cardTop: cardTop, geometry: geometry)
         panel.setFrame(start, display: false)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         card.targetFrame = start
         card.targetAlpha = 0
-        card.phase = startPhase
-        if startPhase == .full { scheduleTuck(card, id: id) }
     }
 
     private func leave(_ card: Card) {
-        card.tuckTask?.cancel()
-        card.phase = .leaving
         card.panel.ignoresMouseEvents = true
         let key = ObjectIdentifier(card)
         leavingCards[key] = card
         let geometry = currentGeometry()
         let current = card.panel.frame
         let cardTop = current.maxY - ResponseCardPanel.shadowPadding.top
-        let target = frame(for: card, phase: .leaving, cardTop: cardTop, geometry: geometry)
+        let target = frame(for: card.panel, position: .offscreen, cardTop: cardTop, geometry: geometry)
         let panel = card.panel
         let finish: @MainActor () -> Void = { [weak self] in
             panel.orderOut(nil)
@@ -357,55 +378,22 @@ final class ResponseStackController {
         }
     }
 
-    // MARK: Phases
-
-    private func scheduleTuck(_ card: Card, id: UUID) {
-        card.tuckTask?.cancel()
-        let delay = TimeInterval(settingsStore.settings.tuckDelay)
-        card.tuckTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            self?.tuckDelayEnded(for: id)
-        }
-    }
-
-    private func tuckDelayEnded(for id: UUID) {
-        guard let card = cards[id], card.phase == .full else { return }
-        if card.hover == .inside || focusedID == id {
-            card.tuck = .due
-        } else {
-            card.phase = .peeking
-            layout(.animated)
-        }
-    }
-
-    private func setHover(_ hover: CardHover, for id: UUID) {
-        guard let card = cards[id], card.hover != hover else { return }
-        card.hover = hover
-        settle(card)
-        layout(.animated)
-    }
-
-    /// Moves a card between peeking, revealed and (once its delay is due) tucked, from its hover and focus.
-    private func settle(_ card: Card) {
-        let engaged = card.hover == .inside || focusedID == card.panel.itemID
-        switch card.phase {
-        case .peeking where engaged: card.phase = .revealed
-        case .revealed where !engaged: card.phase = .peeking
-        case .full where !engaged && card.tuck == .due: card.phase = .peeking
-        case .entering, .full, .peeking, .revealed, .leaving: break
-        }
-    }
-
-    /// Clicks go only to the card shape: a panel ignores the mouse whenever the pointer is off its card, so its
-    /// shadow padding never swallows clicks meant for the window below or a neighbouring card.
+    /// Give the expanded card first claim on the pointer because it can cover other cards.
     private func pointerMoved() {
         let point = NSEvent.mouseLocation
-        for (id, card) in cards {
-            let inside = card.panel.cardContains(screenPoint: point)
-            if card.panel.ignoresMouseEvents == inside { card.panel.ignoresMouseEvents = !inside }
-            setHover(inside ? .inside : .outside, for: id)
+        let expandedID = focusedID ?? hoveredID
+        let hitID: UUID?
+        if let expandedID, cards[expandedID]?.panel.cardContains(screenPoint: point) == true {
+            hitID = expandedID
+        } else {
+            hitID = order.first { cards[$0]?.panel.cardContains(screenPoint: point) == true }
         }
+        for (id, card) in cards {
+            card.panel.ignoresMouseEvents = id != hitID
+        }
+        guard focusedID == nil, hoveredID != hitID else { return }
+        hoveredID = hitID
+        layout(.animated)
     }
 
     // MARK: Layout
@@ -426,22 +414,20 @@ final class ResponseStackController {
         return Geometry(area: area, screen: full, cardWidth: width, peekWidth: peek)
     }
 
-    /// Panel frame for `card` in `phase` with its card's top edge at `cardTop`. The panel covers only the on-screen
-    /// part of the card (plus shadow padding), clipped to the screen so it never reaches a neighbouring display.
-    private func frame(for card: Card, phase: CardPhase, cardTop: CGFloat, geometry g: Geometry) -> NSRect {
+    /// Expanding a card keeps its right edge under the pointer and leaves its vertical position fixed.
+    private func frame(for panel: ResponseCardPanel, position: CardPosition, cardTop: CGFloat, geometry g: Geometry) -> NSRect {
         let pad = ResponseCardPanel.shadowPadding
         let edge = g.area.maxX
         let cardLeft: CGFloat
-        switch phase {
-        case .entering, .leaving: cardLeft = edge
-        case .full: cardLeft = edge - Self.fullRightInset - g.cardWidth
-        case .peeking: cardLeft = edge - g.peekWidth
-        case .revealed: cardLeft = edge - min(g.peekWidth + Self.revealExtra, g.cardWidth + Self.fullRightInset)
+        switch position {
+        case .offscreen: cardLeft = edge
+        case .tucked: cardLeft = edge - g.peekWidth
+        case .expanded: cardLeft = edge - g.cardWidth
         }
         let minX = max(cardLeft - pad.left, g.screen.minX)
         let maxX = max(minX + 1, min(cardLeft + g.cardWidth + pad.right, edge))
         let maxY = min(cardTop + pad.top, g.screen.maxY)
-        let minY = max(maxY - card.panel.panelHeight, g.screen.minY)
+        let minY = max(maxY - panel.panelHeight, g.screen.minY)
         return NSRect(x: minX, y: minY, width: maxX - minX, height: max(1, maxY - minY))
     }
 
@@ -452,10 +438,13 @@ final class ResponseStackController {
     private func layout(_ motion: Motion) {
         let geometry = currentGeometry()
         var top = geometry.area.maxY - Self.topInset
+        let expandedID = focusedID ?? hoveredID
         for id in order {
             guard let card = cards[id] else { continue }
-            let target = frame(for: card, phase: card.phase, cardTop: top, geometry: geometry)
-            top -= card.panel.cardSize.height + Self.gap
+            let expanded = id == expandedID
+            card.panel.setPresentation(expanded: expanded, width: geometry.cardWidth)
+            let target = frame(for: card.panel, position: expanded ? .expanded : .tucked, cardTop: top, geometry: geometry)
+            top -= ResponseCardView.cardHeight + Self.gap
             let alpha: CGFloat = 1
             guard target != card.targetFrame || alpha != card.targetAlpha else { continue }
             let horizontalChange = target.minX != card.targetFrame.minX || target.width != card.targetFrame.width
@@ -465,6 +454,7 @@ final class ResponseStackController {
                  duration: horizontalChange ? Self.slideDuration : Self.reflowDuration,
                  timing: horizontalChange ? Self.slideTiming : Self.reflowTiming)
         }
+        if motion == .snap { pointerMoved() }
     }
 
     private func move(_ card: Card, to frame: NSRect, alpha: CGFloat, motion: Motion,
@@ -475,7 +465,6 @@ final class ResponseStackController {
         case (.snap, _):
             panel.setFrame(frame, display: true)
             panel.alphaValue = alpha
-            recheck()
         case (.animated, .reduced):
             panel.setFrame(frame, display: true)
             NSAnimationContext.runAnimationGroup({ context in
@@ -509,25 +498,10 @@ final class ResponseStackController {
         lastCardWidth = settings.cardWidth
         lastPeekWidth = settings.peekWidth
         guard widthChanged || peekChanged else { return }
-        if widthChanged {
-            let width = CGFloat(settings.cardWidth)
-            for card in cards.values {
-                let content = card.panel.cardView.content
-                card.panel.setCardSize(width: width, height: ResponseCardView.height(for: content, width: width))
-            }
-        }
         layout(.snap)
     }
 
     // MARK: Content
-
-    private func refreshContents() {
-        for id in order {
-            guard let card = cards[id], let item = store.item(id) else { continue }
-            let content = content(for: item)
-            if card.panel.cardView.content != content { card.panel.apply(content) }
-        }
-    }
 
     private func texts(for item: QueueItem) -> TextCache {
         let spoken = item.resolveSpokenText().text
@@ -536,7 +510,7 @@ final class ResponseStackController {
         }
         let original = textCache[item.id].flatMap { $0.original == item.original ? $0 : nil }
         let title = original?.title ?? CardText.title(from: item.original)
-        let preview = original?.preview ?? Self.clip(CardText.preview(from: item.original), to: 400)
+        let preview = original?.preview ?? Self.clip(item.original.trimmingCharacters(in: .whitespacesAndNewlines), to: 600)
         let cache = TextCache(original: item.original, title: title.isEmpty ? "Claude response" : Self.clip(title, to: 300),
                               preview: preview, spoken: spoken,
                               estimateAtRate1: ListenTime.estimate(text: spoken, rate: 1))
@@ -544,9 +518,9 @@ final class ResponseStackController {
         return cache
     }
 
-    private func content(for item: QueueItem) -> ResponseCardContent {
-        let project = palette.project(forDirectory: item.projectDir)
-        let thread = palette.thread(forSession: item.sessionID, in: project)
+    private func content(for item: QueueItem, turn: Turn) -> ResponseCardContent {
+        let project = turn.project
+        let threadLabel = palette.threadLabel(forSession: item.sessionID, in: project)
         let text = texts(for: item)
         let rate = Double(playback.rate)
         let when: String
@@ -564,8 +538,8 @@ final class ResponseStackController {
             accessibility = "\(text.title), new Claude response from \(project.name), \(Self.spoken(estimate)). Press to read."
         }
         return ResponseCardContent(
-            title: text.title, preview: text.preview, projectName: project.name, threadLabel: thread.label,
-            abbreviation: project.abbreviation, projectColor: project.color, threadColor: thread.color,
+            text: text.preview, projectName: project.name, threadLabel: threadLabel,
+            abbreviation: project.abbreviation, projectColor: project.color, turnColor: ProjectPalette.turnColor(index: turn.index),
             when: when, glyph: glyph, accessibilityText: accessibility
         )
     }

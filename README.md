@@ -34,8 +34,7 @@ Response-card controls on the same panel:
 
 | Control | Range (default) | Effect |
 |---|---|---|
-| Peek width (pt) | 30–160 (68) | How much of a tucked card stays on screen (68 keeps the 30pt icon visible; hover reveals about 164pt) |
-| Tuck delay (s) | 1–15 (4.5) | Seconds a new card stays fully open before it tucks to the edge |
+| Peek width (pt) | 30–160 (68) | How much of a tucked card stays on screen (68 keeps the 30pt icon visible) |
 | Card width (pt) | 280–440 (340) | Width of an open card |
 
 - Changes apply live and are saved in `UserDefaults` under `glass.*` keys.
@@ -67,16 +66,16 @@ The bundled helper (`CueTipSpeechService`) reads keys from its environment, then
 
 ## Response cards
 
-Each queued response gets a glass card that slides in at the right edge of the screen the reading pane is on, then tucks to a peek after the tuck delay. Hover reveals it again.
+Each queued response gets a glass card that slides in already tucked at the right edge of the reading pane's screen. Hover or focus a card to widen it and preview as many lines as fit at its fixed height. Click the card to open the full response in the reading pane.
 
-- One card per response; the 6 newest waiting items get cards, and nothing is deleted by that cap. No expiry.
-- A card shows project colour and abbreviation, thread label and colour, title (first sentence of the original text) and preview (the rest).
+- The stack shows up to six cards, with up to three of the newest waiting turns per project. Cards fade out 45 seconds after their responses arrive. The responses stay in the queue.
+- The outer band uses the project colour. The inner band cycles through pink, blue and green for successive turns within each project. The expanded card also shows the project name, thread label and reading time.
 - Clicking a card loads that response into the reading pane and plays it. A finished item's card leaves the stack; the item stays in the queue window.
-- Switching away from a response partway leaves it paused. Its card returns already peeking with a grey glyph and "paused · m:ss left", and clicking resumes from that word. If the spoken text changed since (a rewrite landed or the mode changed), it restarts from the top.
+- Switching away from a response partway leaves it paused. Within the original 45-second window, an eligible card returns peeking with a grey glyph and "paused · m:ss left". Clicking resumes from that word. If the spoken text changed since (a rewrite landed or the mode changed), it restarts from the top.
 - A new arrival never starts playing by itself when idle.
 - Keyboard: **⌃⌥⌘R** focuses the newest card (beeps if there are none). Up/Down move between cards, Return or Space opens, Escape gives up focus.
 - **Auto-Advance to Next Response** (menu bar, off by default): when a response finishes naturally (not skip or stop), the oldest unplayed item opens next, else the oldest paused one. Saved in `UserDefaults` as `autoAdvance` (`on` / `off`).
-- Project and thread colours are assigned the first time a project or Claude session is seen and kept forever. Saved in `UserDefaults` under `responseCards.palette`.
+- Project colours and thread labels are saved in `UserDefaults` under `responseCards.palette`. The turn colour cycle starts fresh when the app restarts.
 - The Card tunables are in the glass tuning panel (see above).
 
 ## Menu bar

@@ -34,20 +34,6 @@ enum ListenTime {
 enum CardText {
     /// First sentence of the stripped text, on one line.
     static func title(from text: String) -> String {
-        split(text).title
-    }
-
-    /// Text after the first sentence, on one line; the whole text if there is only one sentence.
-    static func preview(from text: String) -> String {
-        let parts = split(text)
-        return parts.rest.isEmpty ? parts.title : parts.rest
-    }
-
-    private static func oneLine(_ s: String) -> String {
-        s.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-    }
-
-    private static func split(_ text: String) -> (title: String, rest: String) {
         let stripped = MarkdownStrip.strip(text)
         let ns = stripped as NSString
         var firstEnd = ns.length
@@ -55,8 +41,7 @@ enum CardText {
             firstEnd = range.location + range.length
             stop.pointee = true
         }
-        let title = oneLine(ns.substring(to: firstEnd))
-        let rest = oneLine(ns.substring(from: firstEnd))
-        return (title, rest)
+        return ns.substring(to: firstEnd)
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
     }
 }

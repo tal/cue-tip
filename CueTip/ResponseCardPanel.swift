@@ -51,7 +51,7 @@ final class ResponseCardPanel: NSPanel {
         root.card = cardView
         root.addSubview(cardView)
         contentView = root
-        setCardSize(width: cardWidth, height: ResponseCardView.height(for: content, width: cardWidth))
+        setCardWidth(cardWidth)
     }
 
     override var canBecomeKey: Bool { keyPolicy == .keyboardFocus }
@@ -65,10 +65,11 @@ final class ResponseCardPanel: NSPanel {
     /// The card's size; the panel keeps its current x and visible width (the controller sets those).
     private(set) var cardSize: NSSize = .zero
 
-    func setCardSize(width: CGFloat, height: CGFloat) {
-        cardSize = NSSize(width: width, height: height)
+    private func setCardWidth(_ width: CGFloat) {
+        guard cardSize.width != width else { return }
+        cardSize = NSSize(width: width, height: ResponseCardView.cardHeight)
         let pad = Self.shadowPadding
-        cardView.frame = NSRect(x: pad.left, y: pad.top, width: width, height: height)
+        cardView.frame = NSRect(origin: NSPoint(x: pad.left, y: pad.top), size: cardSize)
         cardView.autoresizingMask = []
         root.needsLayout = true
     }
@@ -78,6 +79,13 @@ final class ResponseCardPanel: NSPanel {
 
     func apply(_ content: ResponseCardContent) {
         cardView.apply(content)
+    }
+
+    func setPresentation(expanded: Bool, width: CGFloat) {
+        setCardWidth(width)
+        cardView.setExpanded(expanded)
+        let targetLevel = expanded ? NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1) : .floating
+        if level != targetLevel { level = targetLevel }
     }
 
     func setFocus(_ focus: CardFocus) {
