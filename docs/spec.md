@@ -20,7 +20,7 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 | Rewrite model | Claude Haiku, run when the item is enqueued |
 | Rewrite modes | Per item: **Full** (translate the format, keep all content) or **Summary**. The user switches between them. |
 | Rewrite failure, or still running at Play | Play a rules-based markdown strip of the original and mark the item |
-| API keys | Read from `.env` (`INWORLD_API_KEY`, `ANTHROPIC_API_KEY`) for now. A Settings UI comes later. |
+| API keys | Inworld and Anthropic keys are entered in Settings and saved in `UserDefaults`. Environment variables and `.env` files work as fallbacks. |
 | Persistence | In memory only. The queue clears on quit. |
 | Auto-play | None by default. Everything waits in the queue. An opt-in **Auto-Advance** setting (off by default) opens the next waiting response when one finishes naturally. A new arrival never auto-opens when idle. |
 | Enqueue signal | A short, subtle sound. No notification and no badge. |

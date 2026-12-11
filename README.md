@@ -8,7 +8,7 @@ Open `CueTip.xcodeproj`, select the **cue-tip** scheme, and run. Or, without a s
 
 ```sh
 xcodebuild -project CueTip.xcodeproj -scheme cue-tip -configuration Debug -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-CUETIP_BACKEND_ENV_FILE="$PWD/.env" build/Build/Products/Debug/cue-tip.app/Contents/MacOS/cue-tip
+open build/Build/Products/Debug/cue-tip.app
 ```
 
 - The app has no Dock icon (`LSUIElement`). It lives in the menu bar.
@@ -55,14 +55,11 @@ The floating bar shows the spoken text over the glass. The spoken line stays on 
 - Clicking the pane makes it take the keyboard (so Space works) without activating cue-tip. Other plain keys are ignored while it has the keyboard; click your own window to type there again.
 - After an item finishes or is stopped its text stays in the pane until the next item starts.
 
-## Keys (`.env`)
+## API keys
 
-The bundled helper (`CueTipSpeechService`) reads keys from its environment, then from `NAME=value` lines in the file named by `CUETIP_BACKEND_ENV_FILE`. The Xcode scheme points at the repository's ignored `.env`. Keep it at mode `600`.
+Open cue-tip’s menu bar icon and choose **Settings… → API Keys**. Paste your **Inworld API key** for speech and your **Anthropic API key** for Speakable rewrites, then click **Save API Keys**. The fields mask the keys, and cue-tip stores them in its local `UserDefaults` preferences. New requests pick up saved changes immediately.
 
-| Key | Used for | Without it |
-|---|---|---|
-| `INWORLD_API_KEY` | Text-to-speech (Inworld, Sarah, `inworld-tts-2`) with word timestamps | Play fails with "Add INWORLD_API_KEY to .env" |
-| `ANTHROPIC_API_KEY` | Speakable rewrite (`claude-haiku-5-5`), full or summary | Rewrite shows failed (428); Play reads a locally stripped version and marks it as a fallback |
+To remove a saved key, clear its field and click **Save API Keys**. For an empty field, the bundled helper still checks its environment for `INWORLD_API_KEY` or `ANTHROPIC_API_KEY`, then checks the existing `.env` files. Without an Inworld key, speech asks you to configure it. Without an Anthropic key, playback uses locally stripped text when a rewrite is unavailable.
 
 ## Response cards
 

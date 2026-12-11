@@ -45,6 +45,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let hasPlayable = hasCurrent || !coordinator.store.items.isEmpty
 
         add(to: menu, "Open cue-tip…", #selector(openWindow))
+        add(to: menu, "Settings…", #selector(openSettings))
         menu.addItem(.separator())
 
         var playTitle = "Play"
@@ -117,6 +118,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func openWindow() { coordinator.openMainWindow() }
+    @objc private func openSettings() { coordinator.openSettings() }
     @objc private func playPause() { coordinator.playPauseFromHotkey() }
     @objc private func skip() { coordinator.playback.skip() }
     @objc private func stop() { coordinator.playback.stop() }

@@ -60,7 +60,7 @@ final class PlaybackController {
     static let minRate: Float = 0.75
     static let maxRate: Float = 2.0
     static let rateStep: Float = 0.25
-    private static let rateDefaultsKey = "playbackRate"
+    static let rateDefaultsKey = "playbackRate"
     private static let chunkLimit = 3_500
     private static let highlightInterval: TimeInterval = 1.0 / 30.0
 

@@ -23,10 +23,13 @@ enum HelperError: LocalizedError, Equatable {
         case .status(let code, let message):
             switch code {
             case 401, 403:
-                return "The API rejected the credentials."
+                return "The API rejected the key. Check it in cue-tip Settings."
             case 428:
-                if let message, !message.isEmpty { return "Add \(Self.keyName(in: message)) to .env" }
-                return "Add INWORLD_API_KEY / ANTHROPIC_API_KEY to .env"
+                if let name = message?.split(separator: " ").first,
+                   let key = APIKey(rawValue: String(name)) {
+                    return "Add your \(key.label) in cue-tip Settings."
+                }
+                return "Add your API keys in cue-tip Settings."
             case 429:
                 return "The API usage limit was reached. Try again later."
             case 413:
@@ -42,13 +45,6 @@ enum HelperError: LocalizedError, Equatable {
             return "The speech helper is missing."
         }
     }
-
-    /// Extracts the variable name from the helper's "X is not set" message.
-    private static func keyName(in message: String) -> String {
-        let name = message.split(separator: " ").first.map(String.init) ?? message
-        let allowed = name.allSatisfy { $0.isUppercase || $0 == "_" }
-        return allowed ? name : "INWORLD_API_KEY / ANTHROPIC_API_KEY"
-    }
 }
 
 // MARK: - Helper runner
@@ -58,6 +54,7 @@ private struct HelperRequest: Encodable {
     let mode: String?
     let voice: String?
     let text: String
+    let apiKey: String?
 }
 
 private struct HelperLine: Decodable {
@@ -145,7 +142,8 @@ enum InworldSpeech {
     /// audio event of the same upstream message. Returns on status 200.
     @MainActor
     static func stream(_ text: String, voice: Voice, onEvent: @MainActor (SpeechStreamEvent) throws -> Void) async throws {
-        try await HelperRunner.run(HelperRequest(op: "speak", mode: nil, voice: voice.rawValue, text: text)) { line in
+        let request = HelperRequest(op: "speak", mode: nil, voice: voice.rawValue, text: text, apiKey: APIKey.inworld.savedValue)
+        try await HelperRunner.run(request) { line in
             if let audio = line.audio, !audio.isEmpty {
                 try onEvent(.audio(audio))
             }
@@ -164,7 +162,8 @@ enum HaikuRewrite {
     @MainActor
     static func rewrite(_ text: String, mode: RewriteMode) async throws -> String {
         var result: String?
-        try await HelperRunner.run(HelperRequest(op: "rewrite", mode: mode.rawValue, voice: nil, text: text)) { line in
+        let request = HelperRequest(op: "rewrite", mode: mode.rawValue, voice: nil, text: text, apiKey: APIKey.anthropic.savedValue)
+        try await HelperRunner.run(request) { line in
             if let text = line.text { result = text }
         }
         guard let result, !result.isEmpty else { throw HelperError.invalidOutput }

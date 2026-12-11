@@ -13,6 +13,7 @@ final class AppCoordinator {
     private var hotkeys: HotkeyManager?
     private var statusItem: StatusItemController?
     private var window: NSWindow?
+    private lazy var settingsWindow = SettingsWindowController(playback: playback)
     private var storeToken: ObservationToken?
     private var finishObserver: NSObjectProtocol?
     private var responseStack: ResponseStackController?
@@ -120,7 +121,6 @@ final class AppCoordinator {
 
     // MARK: Window
 
-    /// The only place the app is activated.
     func openMainWindow() {
         if window == nil {
             let window = NSWindow(
@@ -140,6 +140,10 @@ final class AppCoordinator {
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    func openSettings() {
+        settingsWindow.showWindow(nil)
     }
 
     // MARK: Actions

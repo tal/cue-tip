@@ -1,7 +1,7 @@
 import Foundation
 
 // MARK: - Protocol v2
-// stdin: one JSON envelope {op, text, mode?} then EOF.
+// stdin: one JSON envelope {op, text, mode?, voice?, apiKey?} then EOF.
 // stdout: NDJSON events {audio}, {words, timebase}, {text}, terminal {status, message?}.
 
 // TIMEBASE PROBE (live run, 2026-12-09, 3-sentence text, 14 upstream messages): word start/end times keep
@@ -22,6 +22,7 @@ private struct Envelope: Decodable {
     let text: String?
     let mode: String?
     let voice: String?
+    let apiKey: String?
 }
 
 private struct SynthesisRequest: Encodable {
@@ -113,7 +114,10 @@ private func unquoted(_ value: String) -> String {
     return v.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-private func credential(named name: String) -> String? {
+private func credential(named name: String, supplied: String?) -> String? {
+    if let key = supplied?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+        return key
+    }
     if let key = ProcessInfo.processInfo.environment[name]?.trimmingCharacters(in: .whitespacesAndNewlines),
        !key.isEmpty {
         return key
@@ -132,8 +136,8 @@ private func credential(named name: String) -> String? {
 
 // MARK: - speak
 
-private func speak(_ text: String, voice: String) async throws {
-    guard let key = credential(named: "INWORLD_API_KEY") else {
+private func speak(_ text: String, voice: String, apiKey: String?) async throws {
+    guard let key = credential(named: "INWORLD_API_KEY", supplied: apiKey) else {
         fail(428, "INWORLD_API_KEY is not set")
     }
     var request = URLRequest(url: URL(string: "https://api.inworld.ai/tts/v1/voice:stream")!)
@@ -226,8 +230,8 @@ private let summaryMaxTokens = 4_096
 private let rewriteIdleTimeout: TimeInterval = 90
 private let rewriteTotalTimeout: TimeInterval = 600
 
-private func rewrite(_ text: String, mode: String) async throws {
-    guard let key = credential(named: "ANTHROPIC_API_KEY") else {
+private func rewrite(_ text: String, mode: String, apiKey: String?) async throws {
+    guard let key = credential(named: "ANTHROPIC_API_KEY", supplied: apiKey) else {
         fail(428, "ANTHROPIC_API_KEY is not set")
     }
     let isSummary = mode == "summary"
@@ -299,11 +303,11 @@ do {
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
         let voice = envelope.voice ?? defaultVoice
         guard allowedVoices.contains(voice) else { fail(400, "unknown voice") }
-        try await speak(text, voice: voice)
+        try await speak(text, voice: voice, apiKey: envelope.apiKey)
     case "rewrite":
         guard envelope.mode == "full" || envelope.mode == "summary" else { fail(400, "unknown mode") }
         guard text.utf16.count <= rewriteLimit else { fail(413, "text too long") }
-        try await rewrite(text, mode: envelope.mode ?? "full")
+        try await rewrite(text, mode: envelope.mode ?? "full", apiKey: envelope.apiKey)
     default:
         fail(400, "unknown op")
     }
