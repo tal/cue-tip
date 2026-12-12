@@ -7,7 +7,8 @@ struct ProjectIdentity {
     let color: NSColor
 }
 
-/// Project colours and thread labels are assigned on first sight and persisted.
+/// Project colours are derived deterministically from the project name; thread labels are
+/// assigned on first sight and persisted.
 @MainActor
 final class ProjectPalette {
     static let shared = ProjectPalette()
@@ -16,7 +17,6 @@ final class ProjectPalette {
     private struct ProjectRecord: Codable {
         var name: String
         var abbreviation: String
-        var colorHex: String
         var sessions: [String]
     }
     private struct Stored: Codable {
@@ -25,7 +25,6 @@ final class ProjectPalette {
     }
 
     private static let clipboardKey = "clipboard"
-    private static let projectHexes = ["#ffb547", "#4fd1c5", "#b49cff"]
     private static let turnHexes = ["#ff6fa3", "#4f9dff", "#9be15d"]
     private static let greyHex = "#9aa6b2"
 
@@ -50,15 +49,14 @@ final class ProjectPalette {
         let root = Self.projectRoot(of: directory)
         let key = root
         if let rec = stored.projects[key] {
-            return ProjectIdentity(key: key, name: rec.name, abbreviation: rec.abbreviation, color: Self.color(hex: rec.colorHex))
+            return ProjectIdentity(key: key, name: rec.name, abbreviation: rec.abbreviation, color: Self.projectColor(for: rec.name))
         }
         let name = (root as NSString).lastPathComponent
-        let hex = nextProjectHex()
-        stored.projects[key] = ProjectRecord(name: name, abbreviation: Self.abbreviation(for: name), colorHex: hex, sessions: [])
+        let rec = ProjectRecord(name: name, abbreviation: Self.abbreviation(for: name), sessions: [])
+        stored.projects[key] = rec
         stored.order.append(key)
         save()
-        let rec = stored.projects[key]!
-        return ProjectIdentity(key: key, name: rec.name, abbreviation: rec.abbreviation, color: Self.color(hex: hex))
+        return ProjectIdentity(key: key, name: rec.name, abbreviation: rec.abbreviation, color: Self.projectColor(for: name))
     }
 
     func threadLabel(forSession session: String?, in project: ProjectIdentity) -> String {
@@ -81,33 +79,16 @@ final class ProjectPalette {
         color(hex: turnHexes[index % turnHexes.count])
     }
 
-    private func nextProjectHex() -> String {
-        let used = Set(stored.projects.values.map(\.colorHex))
-        if let fixed = Self.projectHexes.first(where: { !used.contains($0) }) { return fixed }
-        let usedHues = used.map { Self.hue(ofHex: $0) }
-        var n = stored.order.count
-        for _ in 0..<720 {
-            let hue = (Double(n) * 137.508).truncatingRemainder(dividingBy: 360)
-            n += 1
-            let clear = usedHues.allSatisfy { Self.hueDistance($0, hue) >= 25 }
-            if clear { return Self.hex(hue: hue) }
+    /// Same name → same colour, across launches and machines. Uses FNV-1a because Swift's
+    /// `hashValue` is randomly seeded per process.
+    static func projectColor(for name: String) -> NSColor {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in name.lowercased().utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
         }
-        return Self.hex(hue: (Double(n) * 137.508).truncatingRemainder(dividingBy: 360))
-    }
-
-    private static func hueDistance(_ a: Double, _ b: Double) -> Double {
-        let d = abs(a - b).truncatingRemainder(dividingBy: 360)
-        return min(d, 360 - d)
-    }
-
-    private static func hex(hue: Double) -> String {
-        let c = NSColor(hue: hue / 360, saturation: 0.6, brightness: 1.0, alpha: 1).usingColorSpace(.sRGB)!
-        return String(format: "#%02x%02x%02x", Int((c.redComponent * 255).rounded()),
-                      Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
-    }
-
-    private static func hue(ofHex hex: String) -> Double {
-        Double(color(hex: hex).usingColorSpace(.sRGB)!.hueComponent) * 360
+        let hue = Double(hash % 3600) / 10
+        return NSColor(hue: hue / 360, saturation: 0.6, brightness: 1.0, alpha: 1)
     }
 
     static func color(hex: String) -> NSColor {
