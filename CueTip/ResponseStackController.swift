@@ -1,12 +1,57 @@
 import AppKit
 
+/// How long a waiting response's card stays on screen after the response arrives. Raw values are persisted.
+enum CardLinger: String, CaseIterable {
+    case seconds15 = "15s"
+    case seconds30 = "30s"
+    case seconds45 = "45s"
+    case minute1 = "1m"
+    case minutes2 = "2m"
+    case minutes5 = "5m"
+    case minutes15 = "15m"
+    case untilOpened
+
+    static let defaultsKey = "responseCards.linger"
+    static let defaultValue = CardLinger.seconds45
+
+    static var saved: CardLinger {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(CardLinger.init(rawValue:)) ?? defaultValue
+    }
+
+    /// `nil` means the card never times out.
+    var lifetime: TimeInterval? {
+        switch self {
+        case .seconds15: return 15
+        case .seconds30: return 30
+        case .seconds45: return 45
+        case .minute1: return 60
+        case .minutes2: return 120
+        case .minutes5: return 300
+        case .minutes15: return 900
+        case .untilOpened: return nil
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .seconds15: return "15 seconds"
+        case .seconds30: return "30 seconds"
+        case .seconds45: return "45 seconds"
+        case .minute1: return "1 minute"
+        case .minutes2: return "2 minutes"
+        case .minutes5: return "5 minutes"
+        case .minutes15: return "15 minutes"
+        case .untilOpened: return "Until opened"
+        }
+    }
+}
+
 /// The stack of recent waiting responses at the top right of the pane's screen, newest on top.
 /// Clicking a card opens it in the pane through `PlaybackController.resume(_:)`.
 @MainActor
 final class ResponseStackController {
     private static let maxCards = 6
     private static let maxCardsPerProject = 3
-    private static let cardLifetime: TimeInterval = 45
     private static let topInset: CGFloat = 38
     private static let gap: CGFloat = 10
     private static let slideDuration: TimeInterval = 0.7
@@ -66,6 +111,8 @@ final class ResponseStackController {
     private var playbackToken: ObservationToken?
     private var settingsToken: ObservationToken?
     private var screenObserver: NSObjectProtocol?
+    private var defaultsObserver: NSObjectProtocol?
+    private var linger = CardLinger.saved
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var ageTimer: Timer?
@@ -110,6 +157,11 @@ final class ResponseStackController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.layout(.snap) }
         }
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lingerMayHaveChanged() }
+        }
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
             MainActor.assumeIsolated { self?.pointerMoved() }
         }
@@ -137,6 +189,8 @@ final class ResponseStackController {
         localMouseMonitor = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
+        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        defaultsObserver = nil
         storeToken = nil
         playbackToken = nil
         settingsToken = nil
@@ -247,7 +301,7 @@ final class ResponseStackController {
 
     private func waitingItems() -> [(item: QueueItem, turn: Turn)] {
         let current = playback.currentItemID
-        let cutoff = Date().addingTimeInterval(-Self.cardLifetime)
+        let cutoff = linger.lifetime.map { Date().addingTimeInterval(-$0) } ?? .distantPast
         let recent = store.items.enumerated()
             .filter { pair in
                 let item = pair.element
@@ -277,8 +331,8 @@ final class ResponseStackController {
     private func scheduleExpiry(of oldest: QueueItem?) {
         expiryTimer?.invalidate()
         expiryTimer = nil
-        guard let oldest else { return }
-        let deadline = oldest.createdAt.addingTimeInterval(Self.cardLifetime)
+        guard let oldest, let lifetime = linger.lifetime else { return }
+        let deadline = oldest.createdAt.addingTimeInterval(lifetime)
         let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.sync() }
         }
@@ -491,6 +545,13 @@ final class ResponseStackController {
     }
 
     // MARK: Tunables
+
+    private func lingerMayHaveChanged() {
+        let saved = CardLinger.saved
+        guard saved != linger else { return }
+        linger = saved
+        scheduleSync()
+    }
 
     private func settingsChanged(_ settings: GlassSettings) {
         let widthChanged = settings.cardWidth != lastCardWidth

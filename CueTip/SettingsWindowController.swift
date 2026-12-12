@@ -31,10 +31,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let paneDefaultsKey = "settings.selectedPane"
     private static let contentWidth: CGFloat = 520
     private static let standardHeight: CGFloat = 244
+    private static let playbackHeight: CGFloat = 264
     private static let bindingsHeight: CGFloat = 454
     private let panes = SettingsTabViewController()
     private let apiKeys = NSHostingController(rootView: AnyView(APIKeysSettingsView().id(UUID())))
     private let hotkeys: HotkeyManager
+    private var paneHeights: [ObjectIdentifier: CGFloat] = [:]
 
     init(playback: PlaybackController, hotkeys: HotkeyManager) {
         self.hotkeys = hotkeys
@@ -54,14 +56,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         panes.canPropagateSelectedChildViewControllerTitle = false
         addPane(apiKeys, title: "API Keys", icon: "key.horizontal")
         addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback)),
-                title: "Playback", icon: "waveform")
+                title: "Playback", icon: "waveform", height: Self.playbackHeight)
         let keyBindings = NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys))
-        addPane(keyBindings, title: "Key Bindings", icon: "keyboard")
+        addPane(keyBindings, title: "Key Bindings", icon: "keyboard", height: Self.bindingsHeight)
         window.recordKey = { [weak hotkeys] event in hotkeys?.record(event) ?? false }
-        panes.onSelection = { [weak self, weak keyBindings] item in
+        panes.onSelection = { [weak self] item in
             guard let self else { return }
             hotkeys.cancelRecording()
-            updateWindow(for: item, showingBindings: item?.viewController === keyBindings)
+            updateWindow(for: item)
         }
 
         let toolbar = NSToolbar(identifier: "CueTip.Settings")
@@ -77,8 +79,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         if panes.tabViewItems.indices.contains(lastPane) {
             panes.selectedTabViewItemIndex = lastPane
         }
-        let selected = panes.tabView.selectedTabViewItem
-        updateWindow(for: selected, showingBindings: selected?.viewController === keyBindings)
+        updateWindow(for: panes.tabView.selectedTabViewItem)
         window.center()
     }
 
@@ -101,17 +102,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hotkeys.cancelRecording()
     }
 
-    private func updateWindow(for item: NSTabViewItem?, showingBindings: Bool) {
+    private func updateWindow(for item: NSTabViewItem?) {
         guard let window else { return }
         window.title = item?.label ?? "cue-tip Settings"
-        let height = showingBindings ? Self.bindingsHeight : Self.standardHeight
+        let height = item?.viewController.flatMap { paneHeights[ObjectIdentifier($0)] } ?? Self.standardHeight
         let size = NSSize(width: Self.contentWidth, height: height)
         let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         let origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
         window.setFrame(NSRect(origin: origin, size: frame.size), display: window.isVisible)
     }
 
-    private func addPane(_ controller: NSViewController, title: String, icon: String) {
+    private func addPane(_ controller: NSViewController, title: String, icon: String, height: CGFloat? = nil) {
+        paneHeights[ObjectIdentifier(controller)] = height ?? Self.standardHeight
         controller.title = title
         let item = NSTabViewItem(viewController: controller)
         item.label = title
@@ -255,6 +257,7 @@ private struct PlaybackSettingsView: View {
     @AppStorage(Voice.defaultsKey) private var voice = Voice.fallback
     @AppStorage(PlaybackController.rateDefaultsKey) private var rate = 1.0
     @AppStorage(AutoAdvance.defaultsKey) private var autoAdvance = AutoAdvance.defaultValue
+    @AppStorage(CardLinger.defaultsKey) private var linger = CardLinger.defaultValue
 
     var body: some View {
         Form {
@@ -274,6 +277,16 @@ private struct PlaybackSettingsView: View {
                 Toggle(isOn: Binding(get: { autoAdvance == .on }, set: { playback.autoAdvance = $0 ? .on : .off })) {
                     Text("Auto-Advance to Next Response")
                     Text("Open the next waiting response when playback finishes.")
+                }
+            }
+            Section {
+                Picker(selection: $linger) {
+                    ForEach(CardLinger.allCases, id: \.self) { linger in
+                        Text(linger.displayName).tag(linger)
+                    }
+                } label: {
+                    Text("Keep Response Cards On Screen")
+                    Text("Dismissed responses stay in the queue.")
                 }
             }
         }
