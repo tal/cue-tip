@@ -32,14 +32,14 @@ struct MaskUniforms {
     float  dt;             // 40  seconds since last frame, already clamped to <= 0.1
     float  rebeadSeconds;  // 44  seconds for a fully wiped texel to decay from 1 to 0 (default 7)
     float  shiftY;         // 48  whole points the text moved up this frame (0 without a reading provider)
-    float  wiperX;         // 52  wiper leading x, pane space
+    float  wiperX;         // 52  wiper blade centre x, pane space
     float  lineStartX;     // 56  left edge of current line, pane space
     float  sweepX;         // 60  STUB: full-pane sweep front x, pane space; 0 now
     uint   brushMode;      // 64  GLASS_FEATURE_*
     uint   wiperMode;      // 68  GLASS_FEATURE_* (ON while a current line is supplied)
     uint   sweepMode;      // 72  GLASS_FEATURE_* (always OFF: switch wipe is out of scope)
     uint   clearMode;      // 76  GLASS_MASK_*  (CLEAR on first frame / after mask texture (re)creation)
-    float  arcDepth;       // 80  wiper arc depth, pts (default 16): xe = wiperX - arcDepth*ny^2
+    float  wiperSlant;       // 80  wiper blade lean, pts (default 5): xe = wiperX + wiperSlant*ny; centre at wiperX, top leads
     uint   _pad0;          // 84
     uint   _pad1;          // 88
     uint   _pad2;          // 92
@@ -64,14 +64,14 @@ struct GlassUniforms {
     float  tint;                  //  92  0….6, default .26: glass dim; base K = 1 - tint (mockup .74)
     float  beadDarkness;          //  96  .4…1, default .80: brightness multiplier of what a bead shows (mockup .80)
     float  runningDropFrequency;  // 100  0…1, default .5: replaces the .5 in `h11(..) < uRain*.5`
-    float  wiperX;                // 104  wiper leading x, pane space
+    float  wiperX;                // 104  wiper blade centre x, pane space
     float  sweepX;                // 108  STUB: 0
     uint   motionMode;            // 112  GLASS_MOTION_*
     uint   transparencyMode;      // 116  GLASS_TRANSPARENCY_*
     uint   wordMode;              // 120  GLASS_FEATURE_*: warm glow behind the current word
     uint   wiperMode;             // 124  GLASS_FEATURE_*: wiper ridge + dark line (mask stamping is MaskUniforms.wiperMode)
     uint   sweepMode;             // 128  GLASS_FEATURE_* (always OFF)
-    float  arcDepth;              // 132  wiper arc depth, pts (default 16)
+    float  wiperSlant;              // 132  wiper blade lean, pts (default 5); centre sits at wiperX
     float  glowStrength;          // 136  word glow multiplier, 0…2 (default 1)
     uint   _pad2;                 // 140
     float4 background;           // 144  haze brightness, haze warmth, surface grain and edge sheen

@@ -44,7 +44,7 @@
 //   backing scale.
 // * Word glow and wiper ridge are driven by the reading pane (wordMode / wiperMode). They are
 //   off whenever no reading provider is installed, so the glass then looks exactly like phase 1.
-//   Glow is multiplied by glowStrength; the arc depth (mockup 16) is a tunable.
+//   Glow is multiplied by glowStrength; the wiper edge is a straight, slightly leaning squeegee line (mockup had a 16pt arc); its lean is a tunable.
 // * Dark line. The mockup draws it 3.5pt AHEAD of the ridge (unwiped side). The spec wins here:
 //   it sits 3.5pt BEHIND the ridge, on the freshly wiped side.
 // * sweepMode has no visual here (it only affects the mask) and stays off.
@@ -221,12 +221,12 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
         C += (float3(1.0, 0.58, 0.20) * exp(-max(sw, 0.0) / 16.0) * 0.26
             + float3(1.0, 0.66, 0.30) * ss(2.0, -6.0, sw) * 0.06) * u.glowStrength;
     }
-    // wiper blade edge: a bright ridge of pushed water on the leading arc
+    // wiper blade edge: a bright ridge of pushed water along the slanted squeegee line
     if (u.wiperMode == GLASS_FEATURE_ON) {
         float yc = u.lineRect.y + u.lineRect.w * 0.5;
         float hh = u.lineRect.w * 0.5 + 7.0;
         float ny = (q.y - yc) / hh;
-        float xe = u.wiperX - u.arcDepth * ny * ny;
+        float xe = u.wiperX + u.wiperSlant * ny;
         float band = ss(1.05, 0.75, abs(ny));
         float ridge = (q.x - xe) / 1.5;
         C += band * exp(-ridge * ridge) * float3(0.32, 0.35, 0.38);

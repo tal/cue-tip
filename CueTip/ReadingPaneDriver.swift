@@ -74,7 +74,8 @@ final class ReadingPaneDriver {
     private static let maxScrollDelta: TimeInterval = 0.05
     private static let wiperDurationShare: TimeInterval = 0.85
     private static let minWordDuration: TimeInterval = 0.06
-    private static let wiperLead: CGFloat = 2
+    /// How far left of a line WipeMask.metal starts stamping (its ss(lineStartX - 18, lineStartX - 8) fade).
+    private static let wiperMaskInset: CGFloat = 18
     private static let hitPadding: CGFloat = 4
     /// More words than this changing at once (a long seek) snap instead of fading.
     private static let maxFadingWords = 240
@@ -266,6 +267,11 @@ final class ReadingPaneDriver {
         let lineRect = textView.convert(line.rect, to: paneView)
         let box = scrollView.convert(scrollView.bounds, to: paneView)
         func visible(_ rect: CGRect) -> Bool { rect.minY >= box.minY - 0.5 && rect.maxY <= box.maxY + 0.5 }
+        // Blade centres with the whole slanted blade off the line: left of where the mask starts stamping, and past
+        // the right edge of the text area.
+        let slant = abs(CGFloat(settings.wiperSlant))
+        func leftmost(_ rect: CGRect) -> CGFloat { rect.minX - Self.wiperMaskInset - slant }
+        let rightmost = box.maxX + slant
 
         // Moved forward to a new line: finish the previous one this frame, start the new one next frame.
         let previousLine = stampedLine
@@ -275,7 +281,7 @@ final class ReadingPaneDriver {
             if visible(previousRect) {
                 input.lineRect = previousRect
                 input.lineStartX = previousRect.minX
-                input.wiperX = previousRect.maxX + Self.wiperLead
+                input.wiperX = rightmost
                 if phase == .playing { input.wordRect = wordRect }
                 return input
             }
@@ -285,7 +291,12 @@ final class ReadingPaneDriver {
         let progress = wiperProgress(index: index, timing: timing)
         input.lineRect = lineRect
         input.lineStartX = lineRect.minX
-        input.wiperX = wordRect.minX + wordRect.width * progress + Self.wiperLead
+        // The blade tracks the spoken point plus the lead, except that the first word of a line sweeps in from the far
+        // left and the last word carries it all the way right, so every line is wiped edge to edge.
+        let lead = CGFloat(settings.wiperLead)
+        let from = index == line.firstWord ? leftmost(lineRect) : wordRect.minX + lead
+        let to = index == line.lastWord ? rightmost : wordRect.maxX + lead
+        input.wiperX = from + (to - from) * progress
         switch phase {
         case .playing:
             input.wordRect = wordRect
