@@ -45,7 +45,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let contentWidth: CGFloat = 520
     private static let standardHeight: CGFloat = 244
     private static let apiKeysHeight: CGFloat = 350
-    private static let playbackHeight: CGFloat = 490
+    private static let playbackHeight: CGFloat = 536
     private static let bindingsHeight: CGFloat = 454
     private let panes = SettingsTabViewController()
     private let apiKeys = NSHostingController(rootView: AnyView(APIKeysSettingsView().id(UUID())))
@@ -104,7 +104,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             apiKeys.rootView = AnyView(APIKeysSettingsView().id(UUID()))
         }
         super.showWindow(sender)
-        NSApp.activate()
+        window?.bringToFront()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -133,6 +133,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         item.label = title
         item.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
         panes.addTabViewItem(item)
+    }
+}
+
+extension NSWindow {
+    /// Shows the window in front of other apps. `NSApp.activate()` is only a request, which macOS can turn down for an
+    /// app without a Dock icon; the window then opens behind the active app.
+    func bringToFront() {
+        NSApp.activate(ignoringOtherApps: true)
+        makeKeyAndOrderFront(nil)
+        orderFrontRegardless()
     }
 }
 
@@ -301,13 +311,12 @@ private struct PlaybackSettingsView: View {
                     }
                 } label: {
                     Text("Speech Model")
-                    Text("Apple speaks if the selected model can’t.")
-                }
-                Picker("Voice", selection: Binding(get: { selection.voice }, set: { playback.selectVoice($0, .silent) })) {
-                    ForEach(selection.voices, id: \.self) { voice in
-                        Text(voice.displayName).tag(voice)
+                    Text(selection.voice.model.summary)
+                    if selection.voice.model != .fallback {
+                        Text("The \(SpeechModel.fallback.displayName) takes over if this one can’t speak.")
                     }
                 }
+                voicePicker
                 KokoroSettingsRow(store: .shared)
                 SiriSettingsRow(siri: .shared)
             }
@@ -344,5 +353,31 @@ private struct PlaybackSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// A `Picker` cannot hold a submenu, so a model that needs one gets a menu of checkmarked items.
+    @ViewBuilder private var voicePicker: some View {
+        let others = selection.voices.filter { $0.placement == .submenu }
+        if others.isEmpty {
+            Picker("Voice", selection: Binding(get: { selection.voice }, set: { playback.selectVoice($0, .silent) })) {
+                ForEach(selection.voices, id: \.self) { voice in
+                    Text(voice.displayName).tag(voice)
+                }
+            }
+        } else {
+            LabeledContent("Voice") {
+                Menu(selection.voice.displayName) {
+                    ForEach(selection.voices.filter { $0.placement == .top }, id: \.self, content: voiceItem)
+                    Divider()
+                    Menu("Other Voices") { ForEach(others, id: \.self, content: voiceItem) }
+                }
+                .fixedSize()
+            }
+        }
+    }
+
+    private func voiceItem(_ voice: SpeechVoice) -> some View {
+        Toggle(voice.displayName, isOn: Binding(get: { selection.voice == voice },
+                                                set: { _ in playback.selectVoice(voice, .silent) }))
     }
 }

@@ -317,7 +317,9 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     @objc private func fasterClicked(_ sender: Any?) { playback.rate += PlaybackController.rateStep }
 
     @objc private func voicePicked(_ sender: Any?) {
-        if let voice = voicePopUp.selectedItem?.representedObject as? SpeechVoice { playback.selectVoice(voice) }
+        // An item of the submenu sends this itself, and never becomes the pop-up's selected item.
+        let item = sender as? NSMenuItem ?? voicePopUp.selectedItem
+        if let voice = item?.representedObject as? SpeechVoice { playback.selectVoice(voice) }
     }
 
     @objc private func modelPicked(_ sender: Any?) {
@@ -327,7 +329,26 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private func refreshVoice() {
         let current = playback.voice
         Self.fill(modelPopUp, with: SpeechModel.allCases, selecting: current.model, title: \.displayName)
-        Self.fill(voicePopUp, with: current.model.engine.voices, selecting: current, title: \.displayName)
+        let voices = current.model.engine.voices
+        // A pop-up can only show an item of its own menu, so the current voice is always listed there.
+        Self.fill(voicePopUp, with: voices.filter { $0.placement == .top || $0 == current }, selecting: current, title: \.displayName)
+        addOtherVoices(voices.filter { $0.placement == .submenu }, current: current)
+    }
+
+    private func addOtherVoices(_ voices: [SpeechVoice], current: SpeechVoice) {
+        guard !voices.isEmpty else { return }
+        let submenu = NSMenu()
+        for voice in voices {
+            let item = NSMenuItem(title: voice.displayName, action: #selector(voicePicked), keyEquivalent: "")
+            item.target = self
+            item.representedObject = voice
+            item.state = voice == current ? .on : .off
+            submenu.addItem(item)
+        }
+        let parent = NSMenuItem(title: "Other Voices", action: nil, keyEquivalent: "")
+        parent.submenu = submenu
+        voicePopUp.menu?.addItem(.separator())
+        voicePopUp.menu?.addItem(parent)
     }
 
     /// Items are added through the menu: `addItem(withTitle:)` would drop an earlier item with the same title.

@@ -38,7 +38,8 @@ struct SiriSettingsRow: View {
     }
 
     private func button(_ offer: SiriSpeech.Offer) -> some View {
-        Button("\(offer.name), \(offer.language) – \(offer.sizeText)") { siri.download(offer) }
+        // Apple offers only natural voices for download here.
+        Button("\(offer.name), \(offer.language) – Natural, \(offer.sizeText)") { siri.download(offer) }
     }
 
     private var detail: String {
@@ -47,8 +48,11 @@ struct SiriSettingsRow: View {
         case .downloading(let offer): return "macOS is downloading \(offer.name), \(offer.sizeText)."
         case .failed(let reason): return reason
         case .idle:
-            let count = siri.voices.filter { !$0.id.isEmpty }.count
-            return count == 0 ? "None on this Mac yet." : "\(count) on this Mac, shared with Siri."
+            let names = siri.installedNames
+            let kinds = [("Natural", names.natural), ("Other", names.other)].filter { !$0.1.isEmpty }
+            guard !kinds.isEmpty else { return "None on this Mac yet." }
+            return kinds.map { "\($0.0): \($0.1.formatted(.list(type: .and)))." }.joined(separator: " ")
+                + " Select the Siri model above to use them."
         }
     }
 }

@@ -40,6 +40,7 @@ struct WordOut: Encodable {
 struct VoiceOut: Encodable {
     enum State: String, Encodable { case installed, requested, available }
     enum Timing: String, Encodable { case reported, estimated }
+    enum Quality: String, Encodable { case natural, standard }
     let id: String
     let name: String
     var language: String? = nil
@@ -47,6 +48,7 @@ struct VoiceOut: Encodable {
     var size: Int? = nil
     var state: State? = nil
     var timing: Timing? = nil
+    var quality: Quality? = nil
 }
 
 struct OutEvent: Encodable {

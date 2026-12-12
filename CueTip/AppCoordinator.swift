@@ -133,8 +133,7 @@ final class AppCoordinator {
             window.center()
             self.window = window
         }
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        window?.bringToFront()
     }
 
     func openSettings() {

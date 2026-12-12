@@ -97,12 +97,15 @@ func withDeadline<Result>(_ seconds: TimeInterval, _ body: () async throws -> Re
 struct SiriVoice {
     let language: String
     let name: String
+    /// Apple's newest kind of voice, or an older one. Known only for voices that are on this Mac.
+    let quality: VoiceOut.Quality
     /// The app's ID for the voice. The daemon knows voices by language and name, and the case of the name counts.
     var id: String { "\(language)/\(name)" }
 
-    init(language: String, name: String) {
+    init(language: String, name: String, quality: VoiceOut.Quality = .standard) {
         self.language = language
         self.name = name
+        self.quality = quality
     }
 
     init?(id: String) {
@@ -234,6 +237,8 @@ final class SiriService: @unchecked Sendable {
     /// Entries that name a voice without its data being here, such as the predefined ones, have no version, and only
     /// the full-size voices are worth offering next to the Apple model, which has the compact ones.
     private static let premiumFootprint = 2
+    /// The `type` that the daemon describes as "natural". Older voices are "neural" (4).
+    private static let naturalType = 6
 
     func installedVoices() async throws -> [SiriVoice] {
         let listed: [SiriVoice] = await withDeadline(Self.replyLimit) {
@@ -246,7 +251,10 @@ final class SiriService: @unchecked Sendable {
         }
         var usable: [SiriVoice] = []
         for voice in listed {
-            if try await resolved(voice)?.isSame(as: voice) == true { usable.append(voice) }
+            // A voice can be here in two kinds under one name. The daemon's pick is the one that will be heard.
+            guard let used = try await resolved(voice), used.isSame(as: voice),
+                  !usable.contains(where: voice.isSame) else { continue }
+            usable.append(SiriVoice(language: voice.language, name: voice.name, quality: used.quality))
         }
         return usable
     }
@@ -270,7 +278,7 @@ final class SiriService: @unchecked Sendable {
         let voice = unsafeBitCast(object, to: SiriVoiceObject.self)
         if filter == .premium, voice.version <= 0 || voice.footprint != premiumFootprint { return nil }
         guard let language = voice.language as String?, let name = voice.name as String?, !name.isEmpty else { return nil }
-        return SiriVoice(language: language, name: name)
+        return SiriVoice(language: language, name: name, quality: voice.type == naturalType ? .natural : .standard)
     }
 
     func timesWords(_ voice: SiriVoice) async throws -> Bool {

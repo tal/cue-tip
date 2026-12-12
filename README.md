@@ -67,7 +67,7 @@ The floating bar shows the spoken text over the glass. The spoken line stays on 
 
 Open cue-tip’s menu bar icon and choose **Settings… → API Keys**. Paste the key of each speech service you use (**Inworld**, **Cartesia** or **ElevenLabs**) and your **Anthropic API key** for Speakable rewrites, then click **Save API Keys**. The fields mask the keys, and cue-tip stores them in its local `UserDefaults` preferences. New requests pick up saved changes immediately.
 
-To remove a saved key, clear its field and click **Save API Keys**. For an empty field, the bundled helper still checks its environment for `INWORLD_API_KEY`, `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY` or `ANTHROPIC_API_KEY`, then checks the existing `.env` files. Kokoro, Siri and Apple need no key. When the selected speech model cannot speak (no key, no quota, offline, Kokoro not downloaded), Apple's built-in voice takes over from that point and the floating bar says why. Your selected model does not change. Without an Anthropic key, playback uses locally stripped text when a rewrite is unavailable.
+To remove a saved key, clear its field and click **Save API Keys**. For an empty field, the bundled helper still checks its environment for `INWORLD_API_KEY`, `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY` or `ANTHROPIC_API_KEY`, then checks the existing `.env` files. Kokoro, Siri and System Voice need no key. When the selected speech model cannot speak (no key, no quota, offline, Kokoro not downloaded), the System Voice takes over from that point and the floating bar says why. Your selected model does not change. Without an Anthropic key, playback uses locally stripped text when a rewrite is unavailable.
 
 ## Response cards
 
@@ -97,7 +97,7 @@ Speech model, voice, speed, auto-advance and glass tuning are in **Settings → 
 
 | Setting | What it does |
 |---|---|
-| Speech model | Inworld (default), Cartesia, ElevenLabs, Kokoro, Siri or Apple, the last three on this Mac (remembered). Also on the floating bar. |
+| Speech model | Inworld (default), Cartesia, ElevenLabs, Kokoro, Siri or System Voice, the last three on this Mac (remembered). Also on the floating bar. |
 | Voice | The selected model's voices, remembered per model. Inworld has Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia and Sarah. Also on the floating bar, where picking one speaks a short sample unless something is playing. |
 | Speed | 0.75× to 2× in 0.25 steps (remembered). Also on the floating bar. |
 | Auto-Advance to Next Response | Off by default. Opens the next waiting response when one finishes naturally (remembered) |
@@ -112,17 +112,28 @@ The main window lists items grouped by Claude session, with a detail pane, a Spe
 | Inworld (default), Cartesia, ElevenLabs | In the cloud | An API key |
 | Kokoro | On this Mac | Apple silicon, a download of about 216 MB (**Settings → Playback**), and English text. Not offered on macOS 26.4 and 26.5, where Core ML crashes on it. |
 | Siri | On this Mac | A Siri voice that is on this Mac (see below) |
-| Apple | On this Mac | Nothing. It also takes over when another model fails. |
+| System Voice | On this Mac | Nothing. It also takes over when another model fails. |
+
+Siri and System Voice are both from Apple:
+
+| | Siri | System Voice |
+|---|---|---|
+| Voices | The ones Siri uses | The standard macOS ones, such as Samantha |
+| Sound | More lifelike | Plainer. Enhanced and Premium versions can be added in System Settings. |
+| Setup | A download of about 200 to 340 MB per voice | None |
+| Highlighting | Exact, or approximate for voices that are marked so | Exact |
+| API | Private, so a macOS update can break it | Public |
 
 - A response that is playing keeps its voice when you pick another. The next one uses your pick.
-- When Apple takes over, it starts at the first word that had not arrived. The next response tries your model again.
-- Stop, skip, pause and clicking a word never bring in Apple. If Apple fails too, playback stops with an error.
+- When the System Voice takes over, it starts at the first word that had not arrived. The next response tries your model again.
+- Stop, skip, pause and clicking a word never bring in the System Voice. If it fails too, playback stops with an error.
 - Licenses of the bundled and downloaded parts are in `CueTip/ThirdPartyNotices.txt`, which ships in the app.
 
 ### Siri voices
 
+- Apple's newest voices are marked **Natural** in the voice pickers. Older ones are under **Other Voices**. If you have not picked a voice, cue-tip prefers a natural one in your language.
 - cue-tip speaks with the Siri voices that are already on the Mac. **Settings → Playback → Siri Voices → Download** gets another one (about 200 to 340 MB). macOS does the download, shows no progress, and shares the voice with Siri. cue-tip never removes a voice.
-- This uses macOS's private speech service, which Apple can change in any update. All of it is in the bundled helper (`SpeechService/SiriService.swift`), which checks each class and method before using it. If anything is missing, or the service does not answer, Apple speaks instead. Private frameworks are not allowed in the Mac App Store.
+- This uses macOS's private speech service, which Apple can change in any update. All of it is in the bundled helper (`SpeechService/SiriService.swift`), which checks each class and method before using it. If anything is missing, or the service does not answer, the System Voice speaks instead. Private frameworks are not allowed in the Mac App Store.
 - Tested on macOS 27.0.1 only.
 - A voice marked **approximate highlighting** gives no word times, so cue-tip estimates them from the sound. The highlight is usually within a quarter of a second, but can be more than a second off.
 

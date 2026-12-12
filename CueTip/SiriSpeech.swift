@@ -27,6 +27,8 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
     @Published private(set) var download = Download.idle
     @Published private(set) var offers: [Offer] = []
     @Published private(set) var voices: [SpeechVoice]
+    /// The names of the voices on this Mac, for Settings.
+    @Published private(set) var installedNames: (natural: [String], other: [String]) = ([], [])
 
     /// Voices whose word times come from the service, rather than worked out from the sound.
     private var timedVoices: Set<String> = []
@@ -48,12 +50,13 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
         refresh()
     }
 
-    /// The first voice for the user's language, if possible one with exact highlighting.
+    /// The first voice for the user's language, if possible a natural one, then one with exact highlighting.
     var defaultVoice: SpeechVoice {
         func rank(_ voice: SpeechVoice) -> Int {
             let language = String(voice.id.prefix { $0 != "/" })
             let preferred = Locale.preferredLanguages.first ?? "en-US"
-            var rank = language == preferred ? 0 : language.prefix(2) == preferred.prefix(2) ? 2 : 4
+            var rank = language == preferred ? 0 : language.prefix(2) == preferred.prefix(2) ? 4 : 8
+            if voice.placement == .submenu { rank += 2 }
             if !timedVoices.contains(voice.id) { rank += 1 }
             return rank
         }
@@ -123,19 +126,25 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
         availability = .available
         let installed = listed.filter { $0.state == .installed }
         timedVoices = Set(installed.filter { $0.timing == .reported }.map(\.id))
+        installedNames = (installed.filter { $0.quality == .natural }.map(Self.name).sorted(),
+                          installed.filter { $0.quality != .natural }.map(Self.name).sorted())
         offers = listed.filter { $0.state != .installed }.map(Self.offer)
             .sorted { ($0.language, $0.name) < ($1.language, $1.name) }
 
+        // With no natural voice here, the others are the whole list and need no submenu.
+        let hasNatural = installed.contains { $0.quality == .natural }
         let list = installed.map { voice in
-            let name = "\(Self.name(of: voice)), \(Self.languageName(voice.language))"
+            var name = "\(Self.name(of: voice)), \(Self.languageName(voice.language))"
+            if voice.quality == .natural { name += " – Natural" }
             // Without times from the service, the highlight follows an estimate, and the user should know.
             return SpeechVoice(model: .siri, id: voice.id,
-                               displayName: voice.timing == .estimated ? "\(name), approximate highlighting" : name)
+                               displayName: voice.timing == .estimated ? "\(name), approximate highlighting" : name,
+                               placement: hasNatural && voice.quality != .natural ? .submenu : .top)
         }.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
         let offered = list.isEmpty ? [Self.noVoice] : list
         if offered != voices {
             voices = offered
-            if let data = try? JSONEncoder().encode(list.map { [$0.id, $0.displayName] }) {
+            if let data = try? JSONEncoder().encode(list.map { [$0.id, $0.displayName, $0.placement.rawValue] }) {
                 UserDefaults.standard.set(data, forKey: Self.cacheKey)
             }
             NotificationCenter.default.post(name: .speechVoicesChanged, object: self)
@@ -165,7 +174,10 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
     private static func cachedVoices() -> [SpeechVoice] {
         guard let data = UserDefaults.standard.data(forKey: cacheKey),
               let pairs = try? JSONDecoder().decode([[String]].self, from: data) else { return [] }
-        return pairs.compactMap { $0.count == 2 ? SpeechVoice(model: .siri, id: $0[0], displayName: $0[1]) : nil }
+        return pairs.compactMap { fields in
+            guard fields.count == 3, let placement = SpeechVoice.Placement(rawValue: fields[2]) else { return nil }
+            return SpeechVoice(model: .siri, id: fields[0], displayName: fields[1], placement: placement)
+        }
     }
 
     // MARK: Download

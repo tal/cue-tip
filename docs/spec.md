@@ -20,7 +20,7 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 | Rewrite model | Claude Haiku, run when the item is enqueued |
 | Rewrite modes | Per item: **Full** (translate the format, keep all content) or **Summary**. The user switches between them. |
 | Rewrite failure, or still running at Play | Play a rules-based markdown strip of the original and mark the item |
-| Speech model | Picker above the voice picker: Inworld (default), Cartesia, ElevenLabs, Kokoro (on device), Siri (macOS's own Siri voices, through a private API kept in the helper), Apple. Apple takes over, with a notice, when the selected model cannot speak. Added 2026-12-11. |
+| Speech model | Picker above the voice picker: Inworld (default), Cartesia, ElevenLabs, Kokoro (on device), Siri (macOS's own Siri voices, through a private API kept in the helper), System Voice (the standard macOS voices; `.apple` in code). The System Voice takes over, with a notice, when the selected model cannot speak. Added 2026-12-11. |
 | API keys | Inworld, Cartesia, ElevenLabs and Anthropic keys are entered in Settings and saved in `UserDefaults`. Environment variables and `.env` files work as fallbacks. |
 | Persistence | In memory only. The queue clears on quit. |
 | Auto-play | None by default. Everything waits in the queue. An opt-in **Auto-Advance** setting (off by default) opens the next waiting response when one finishes naturally. A new arrival never auto-opens when idle. |
@@ -92,7 +92,7 @@ struct QueueItem {
 - On enqueue, the app starts the **Full** rewrite with Haiku. **Summary** is generated the first time the user selects it, and the result is cached on the item.
 - **Full:** keep all information. Turn tables, lists, paths and inline code into natural spoken prose. Describe long code blocks instead of reading them.
 - **Summary:** a short spoken summary of the outcome.
-- **Delivery:** both rewrites carry Inworld steering tags such as `[say warmly with an upbeat pace]` and `[reset]`, chosen by Haiku from the meaning of the message. `SpeechMarkup` separates them from the text, so the tags reach Inworld but are never displayed, counted or highlighted. Original and fallback text is spoken without steering. The other speech models get the text without tags, also when Apple takes over from Inworld.
+- **Delivery:** both rewrites carry Inworld steering tags such as `[say warmly with an upbeat pace]` and `[reset]`, chosen by Haiku from the meaning of the message. `SpeechMarkup` separates them from the text, so the tags reach Inworld but are never displayed, counted or highlighted. Original and fallback text is spoken without steering. The other speech models get the text without tags, also when the System Voice takes over from Inworld.
 - **Fallback:** if Play is pressed while the rewrite is `pending` or `failed`, play a deterministic markdown strip of the original. The item shows a "fallback" marker.
 - The original text is always kept and can be played via **Original**.
 - The API call runs in the bundled helper, as Inworld calls do today, so the app never holds keys.
@@ -101,7 +101,7 @@ struct QueueItem {
 
 - Streaming MP3 from Inworld, via the existing `SpeechService` helper. Since 2026-12-11 every speech model feeds `SpeechPlayer`, which takes MP3 or PCM.
 - **Speed control:** about 0.75× to 2×, applied by the player (AudioQueue time-pitch), so it works the same for every speech model and changes at once.
-- **Fallback:** when the selected model fails, Apple speaks from the first word that had not arrived, and the window shows which model failed and why. The saved model does not change. Stop, skip, pause and seek never trigger it. If Apple fails too, playback stops with an error; there is no second fallback.
+- **Fallback:** when the selected model fails, the System Voice speaks from the first word that had not arrived, and the window shows which model failed and why. The saved model does not change. Stop, skip, pause and seek never trigger it. If the System Voice fails too, playback stops with an error; there is no second fallback.
 - **Auto-advance (setting, default off):** with it off, playback stops when the item ends. With it on, a natural finish (not skip or stop) opens the oldest unplayed item, else the oldest paused one. It is driven by its own natural-finish event.
 - Changing the item, the text version or the rewrite mode cancels the current stream. This is the current behavior.
 - **Global hotkeys (defaults to choose during implementation):**

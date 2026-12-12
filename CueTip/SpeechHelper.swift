@@ -66,12 +66,14 @@ struct HelperLine: Decodable {
     struct Voice: Decodable {
         enum State: String, Decodable { case installed, requested, available }
         enum Timing: String, Decodable { case reported, estimated }
+        enum Quality: String, Decodable { case natural, standard }
         let id: String
         let name: String
         let language: String?
         let size: Int?
         let state: State?
         let timing: Timing?
+        let quality: Quality?
     }
     let audio: Data?
     let words: [Word]?

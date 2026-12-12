@@ -21,7 +21,7 @@ enum SpeechModel: String, CaseIterable, Sendable {
         case .elevenLabs: return "ElevenLabs"
         case .kokoro: return "Kokoro"
         case .siri: return "Siri"
-        case .apple: return "Apple"
+        case .apple: return "System Voice"
         }
     }
 
@@ -29,7 +29,18 @@ enum SpeechModel: String, CaseIterable, Sendable {
     var menuTitle: String {
         switch self {
         case .inworld, .cartesia, .elevenLabs: return displayName
-        case .kokoro, .siri, .apple: return "\(displayName) (On This Mac)"
+        case .kokoro, .siri: return "\(displayName) (On This Mac)"
+        case .apple: return "\(displayName) (Built In)"
+        }
+    }
+
+    /// What choosing the model means in practice, for Settings.
+    var summary: String {
+        switch self {
+        case .inworld, .cartesia, .elevenLabs: return "Cloud voices. Needs an API key and a connection."
+        case .kokoro: return "Open-source voices. One download, then works offline."
+        case .siri: return "The voices Siri uses. More lifelike than the System Voice, but each is a large download."
+        case .apple: return "The standard macOS voices, such as Samantha. Plainer, but nothing to set up."
         }
     }
 
@@ -72,9 +83,13 @@ enum SpeechModel: String, CaseIterable, Sendable {
 
 /// A voice of one model. `id` is whatever the model's API calls the voice.
 struct SpeechVoice: Hashable, Sendable {
+    /// Where the voice pickers list it: directly, or one level down under "Other Voices".
+    enum Placement: String, Sendable { case top, submenu }
+
     let model: SpeechModel
     let id: String
     let displayName: String
+    var placement = Placement.top
 
     /// The name without the description that can follow it, as in "Heart (American)", "Daniel, United Kingdom" or
     /// "George - Storyteller".

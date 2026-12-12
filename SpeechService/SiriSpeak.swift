@@ -178,7 +178,8 @@ func listSiriVoices() async throws {
     for voice in installed {
         let entry = catalog.first { $0.voice.isSame(as: voice) }
         voices.append(VoiceOut(id: voice.id, name: entry?.label ?? voice.name, language: voice.language, size: entry?.size,
-                               state: .installed, timing: try await service.timesWords(voice) ? .reported : .estimated))
+                               state: .installed, timing: try await service.timesWords(voice) ? .reported : .estimated,
+                               quality: voice.quality))
     }
     for entry in catalog where !installed.contains(where: entry.voice.isSame) {
         voices.append(VoiceOut(id: entry.voice.id, name: entry.label, language: entry.voice.language, size: entry.size,
