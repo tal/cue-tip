@@ -1,29 +1,14 @@
 import Foundation
 
-// MARK: - Protocol v2
-// stdin: one JSON envelope {op, text, mode?, voice?, apiKey?} then EOF.
-// stdout: NDJSON events {audio}, {words, timebase}, {text}, terminal {status, message?}.
-
 // TIMEBASE PROBE (live run, 2026-12-09, 3-sentence text, 14 upstream messages): word start/end times keep
 // increasing across upstream messages (0.0 -> 0.2 -> 0.4 -> 1.05 -> ... -> 7.54 s) and never reset near 0, so they
-// are measured from the start of this request's audio ("stream"). Inworld also emits whitespace-only and empty
+// are measured from the start of this request's audio, as the protocol wants. Inworld also emits whitespace-only and empty
 // tokens as "words"; consumers must tolerate them.
-private let wordTimebase = "stream"
-
-private let speakLimit = 4_000
-// Mirrors the app's Voice enum (CueTip/Voice.swift). A missing voice means the default.
+// Mirrors the app's list (CueTip/InworldSpeech.swift). A missing voice means the default.
 private let allowedVoices: Set<String> = ["Aoife", "Evelyn", "Heather", "Indi", "Joanne", "Seraphine", "Tahlia", "Sarah"]
 private let defaultVoice = "Aoife"
 private let rewriteLimit = 400_000
 private let anthropicModel = "claude-haiku-5-5"
-
-private struct Envelope: Decodable {
-    let op: String
-    let text: String?
-    let mode: String?
-    let voice: String?
-    let apiKey: String?
-}
 
 private struct SynthesisRequest: Encodable {
     let text: String
@@ -49,18 +34,6 @@ private struct SynthesisRequest: Encodable {
     }
 }
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void
-    ) {
-        completionHandler(nil)
-    }
-}
-
 private struct UpstreamChunk: Decodable {
     struct Result: Decodable {
         struct TimestampInfo: Decodable {
@@ -80,60 +53,6 @@ private struct UpstreamChunk: Decodable {
     let error: UpstreamError?
 }
 
-private struct WordOut: Encodable {
-    let w: String
-    let s: Double
-    let e: Double
-}
-
-private struct OutEvent: Encodable {
-    var audio: String? = nil
-    var words: [WordOut]? = nil
-    var timebase: String? = nil
-    var text: String? = nil
-    var status: Int? = nil
-    var message: String? = nil
-}
-
-private func send(_ event: OutEvent) throws {
-    var line = try JSONEncoder().encode(event)
-    line.append(0x0a)
-    try FileHandle.standardOutput.write(contentsOf: line)
-}
-
-private func fail(_ status: Int, _ message: String? = nil) -> Never {
-    try? send(OutEvent(status: status, message: message))
-    exit(1)
-}
-
-private func unquoted(_ value: String) -> String {
-    var v = value.trimmingCharacters(in: .whitespaces)
-    if v.count >= 2, let f = v.first, let l = v.last, f == l, f == "\"" || f == "'" {
-        v = String(v.dropFirst().dropLast())
-    }
-    return v.trimmingCharacters(in: .whitespacesAndNewlines)
-}
-
-private func credential(named name: String, supplied: String?) -> String? {
-    if let key = supplied?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
-        return key
-    }
-    if let key = ProcessInfo.processInfo.environment[name]?.trimmingCharacters(in: .whitespacesAndNewlines),
-       !key.isEmpty {
-        return key
-    }
-    for path in CommandLine.arguments.dropFirst() {
-        guard let contents = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
-        for line in contents.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: "=", maxSplits: 1)
-            guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == name else { continue }
-            let key = unquoted(String(parts[1]))
-            if !key.isEmpty { return key }
-        }
-    }
-    return nil
-}
-
 // MARK: - speak
 
 private func speak(_ text: String, voice: String, apiKey: String?) async throws {
@@ -150,7 +69,7 @@ private func speak(_ text: String, voice: String, apiKey: String?) async throws 
 
     let (stream, response) = try await URLSession.shared.bytes(for: request, delegate: NoRedirects())
     let status = (response as? HTTPURLResponse)?.statusCode ?? 502
-    guard status == 200 else { fail(status) }
+    guard status == 200 else { fail(helperStatus(http: status, code: nil)) }
 
     let decoder = JSONDecoder()
     for try await line in stream.lines where !line.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -164,7 +83,7 @@ private func speak(_ text: String, voice: String, apiKey: String?) async throws 
             let n = min(words.count, starts.count, ends.count)
             if n > 0 {
                 let out = (0..<n).map { WordOut(w: words[$0], s: starts[$0], e: ends[$0]) }
-                try send(OutEvent(words: out, timebase: wordTimebase))
+                try send(OutEvent(words: out))
             }
         }
     }
@@ -318,6 +237,22 @@ do {
     guard let envelope = try? JSONDecoder().decode(Envelope.self, from: input) else {
         fail(400, "bad request")
     }
+    switch envelope.op {
+    case "voices.elevenlabs":
+        try await listElevenLabsVoices(apiKey: envelope.apiKey)
+        exit(0)
+    case "voices.siri":
+        try await listSiriVoices()
+        exit(0)
+    case "download.siri":
+        try await downloadSiriVoice(envelope.voice ?? "")
+        exit(0)
+    case "withdraw.siri":
+        try await withdrawSiriVoice(envelope.voice ?? "")
+        exit(0)
+    default:
+        break
+    }
     guard let text = envelope.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         fail(400, "text is empty")
     }
@@ -327,6 +262,18 @@ do {
         let voice = envelope.voice ?? defaultVoice
         guard allowedVoices.contains(voice) else { fail(400, "unknown voice") }
         try await speak(text, voice: voice, apiKey: envelope.apiKey)
+    case "speak.cartesia":
+        guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
+        guard let voice = envelope.voice, !voice.isEmpty else { fail(400, "no voice") }
+        try await speakCartesia(text, voice: voice, apiKey: envelope.apiKey)
+    case "speak.elevenlabs":
+        guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
+        guard let voice = envelope.voice, !voice.isEmpty else { fail(400, "no voice") }
+        try await speakElevenLabs(text, voice: voice, apiKey: envelope.apiKey)
+    case "speak.siri":
+        guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
+        guard let voice = envelope.voice, !voice.isEmpty else { fail(400, "no voice") }
+        try await speakSiri(text, voice: voice)
     case "rewrite":
         guard envelope.mode == "full" || envelope.mode == "summary" else { fail(400, "unknown mode") }
         guard text.utf16.count <= rewriteLimit else { fail(413, "text too long") }
@@ -334,6 +281,13 @@ do {
     default:
         fail(400, "unknown op")
     }
+} catch let error as HelperFailure {
+    fail(error.status, error.message)
+} catch let error as URLError {
+    fail(503, "network error \(error.code.rawValue)")
+} catch let error as POSIXError {
+    // A connection that a firewall refused, or that dropped, can surface without a URLError around it.
+    fail(503, "network error \(error.code.rawValue)")
 } catch {
     fail(502, "helper error")
 }

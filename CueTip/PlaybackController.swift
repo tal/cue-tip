@@ -33,17 +33,33 @@ enum PlaybackEvent: Equatable {
     case textChanged(SpokenText?)
     case wordChanged(NSRange?)
     case rateChanged(Float)
-    case voiceChanged(Voice)
+    /// The selected model, its selected voice, or the list of voices it offers changed.
+    case voiceChanged(SpeechVoice)
+    /// Apple took over from the selected model, or (nil) that no longer applies.
+    case fallbackChanged(SpeechFallback?)
+    case previewFailed(message: String)
+}
+
+/// Why the fallback model is speaking the current item.
+struct SpeechFallback: Equatable {
+    /// The model that could not speak.
+    let model: SpeechModel
+    let reason: String
+
+    var title: String { "\(SpeechModel.fallback.displayName) instead of \(model.displayName)" }
+    var message: String { "\(title): \(reason)" }
 }
 
 private enum PlaybackFailure: LocalizedError {
     case nothingToRead
     case noAudio
+    case interrupted
 
     var errorDescription: String? {
         switch self {
         case .nothingToRead: return "There is no text to read aloud."
         case .noAudio: return "The speech service returned no audio for part of this text."
+        case .interrupted: return "The speech model stopped early."
         }
     }
 }
@@ -61,7 +77,9 @@ final class PlaybackController {
     static let maxRate: Float = 2.0
     static let rateStep: Float = 0.25
     static let rateDefaultsKey = "playbackRate"
-    private static let chunkLimit = 3_500
+    static let chunkLimit = 3_500
+    /// Decoded audio takes about 6 MB a minute, so later chunks are requested only when this much is left to play.
+    private static let prefetchDuration: TimeInterval = 90
     private static let highlightInterval: TimeInterval = 1.0 / 30.0
 
     private let store: QueueStore
@@ -99,18 +117,34 @@ final class PlaybackController {
         }
     }
 
-    private var storedVoice: Voice = Voice.saved()
+    private var storedVoice = SpeechModel.saved().savedVoice
     private let voicePreview = VoicePreview()
-    /// The voice for the next item played. An item already playing keeps the voice it started with.
-    var voice: Voice { storedVoice }
+    /// The voice, and with it the model, for the next item played. An item already playing keeps the voice it started with.
+    var voice: SpeechVoice { storedVoice }
+
+    /// Set while the fallback model speaks the current item, and kept after it ends until something else is started or
+    /// selected. The user's selection is not changed.
+    private(set) var fallback: SpeechFallback? {
+        didSet {
+            if fallback != oldValue { emit(.fallbackChanged(fallback)) }
+        }
+    }
 
     enum VoicePreviewChoice { case preview, silent }
 
-    /// Saves the voice. With `.preview`, speaks a short sample unless an item is loading, playing or paused.
-    func selectVoice(_ newVoice: Voice, _ choice: VoicePreviewChoice = .preview) {
+    /// Saves the model and selects the voice last used with it.
+    func selectModel(_ model: SpeechModel, _ choice: VoicePreviewChoice = .preview) {
+        guard model != storedVoice.model else { return }
+        selectVoice(model.savedVoice, choice)
+    }
+
+    /// Saves the voice and its model. With `.preview`, speaks a short sample unless an item is loading, playing or paused.
+    func selectVoice(_ newVoice: SpeechVoice, _ choice: VoicePreviewChoice = .preview) {
         if newVoice != storedVoice {
             storedVoice = newVoice
-            UserDefaults.standard.set(newVoice.rawValue, forKey: Voice.defaultsKey)
+            newVoice.model.save()
+            newVoice.save()
+            if currentItemID == nil { fallback = nil }
             emit(.voiceChanged(newVoice))
         }
         guard choice == .preview else { return }
@@ -120,7 +154,13 @@ final class PlaybackController {
         }
     }
 
-    private var player: MP3StreamPlayer?
+    /// A model's voice list changed: the saved voice may have appeared, changed its name or gone.
+    private func voicesChanged() {
+        storedVoice = storedVoice.model.savedVoice
+        emit(.voiceChanged(storedVoice))
+    }
+
+    private var player: SpeechPlayer?
     private var streamTask: Task<Void, Never>?
     private var aligner: WordAligner?
     private var highlightTimer: Timer?
@@ -129,8 +169,9 @@ final class PlaybackController {
     private var restartAnchor: AlignedWord?
     /// The item most recently started, kept after it finishes, stops or fails so a restart can replay it.
     private var lastItemID: UUID?
-    /// The voice the active item started with. Seeks within it keep it even if the picker changed since.
-    private var lastItemVoice: Voice?
+    /// The voice the active item started with, or the fallback's once that took over. Seeks within the item keep it even
+    /// if the picker changed since.
+    private var lastItemVoice: SpeechVoice?
 
     private var prePlayState: PlayState = .unplayed
     private var prePlayMarker: FallbackMarker = .none
@@ -139,6 +180,7 @@ final class PlaybackController {
 
     private var observers: [UUID: @MainActor (PlaybackEvent) -> Void] = [:]
     private var storeToken: ObservationToken?
+    private var voicesToken: NSObjectProtocol?
 
     init(store: QueueStore) {
         self.store = store
@@ -146,6 +188,14 @@ final class PlaybackController {
         storedRate = Self.normalize(rate: saved.map { Float($0) } ?? 1.0)
         storeToken = store.addObserver { [weak self] change in
             self?.storeChanged(change)
+        }
+        voicesToken = NotificationCenter.default.addObserver(
+            forName: .speechVoicesChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.voicesChanged() }
+        }
+        voicePreview.onFailure = { [weak self] error in
+            self?.emit(.previewFailed(message: error.localizedDescription))
         }
     }
 
@@ -225,7 +275,7 @@ final class PlaybackController {
         }
     }
 
-    private func start(_ id: UUID, fromUTF16Offset offset: Int, voice: Voice) {
+    private func start(_ id: UUID, fromUTF16Offset offset: Int, voice: SpeechVoice) {
         guard let before = store.item(id) else { return }
         // An offset past the last word is a no-op, decided before anything is torn down.
         guard Self.snap(offset, in: before.resolveSpokenText().text) != nil else { return }
@@ -257,13 +307,14 @@ final class PlaybackController {
 
         lastItemID = id
         lastItemVoice = voice
+        fallback = nil
         spokenText = spoken
         emit(.textChanged(spoken))
         beginStream(id, spoken: spoken, from: start, voice: voice)
     }
 
     /// Starts a fresh player and aligner over the full text and streams it from `start`.
-    private func beginStream(_ id: UUID, spoken: SpokenText, from start: StreamStart, voice: Voice) {
+    private func beginStream(_ id: UUID, spoken: SpokenText, from start: StreamStart, voice: SpeechVoice) {
         aligner = WordAligner(text: spoken.text)
         lastEnding = .none
         restartAnchor = start.anchor
@@ -271,9 +322,9 @@ final class PlaybackController {
         emit(.wordChanged(currentWordRange))
         setStatus(.loading(id))
 
-        let newPlayer: MP3StreamPlayer
+        let newPlayer: SpeechPlayer
         do {
-            newPlayer = try MP3StreamPlayer()
+            newPlayer = try SpeechPlayer()
         } catch {
             fail(id, error)
             return
@@ -283,16 +334,31 @@ final class PlaybackController {
         newPlayer.onDrained = { [weak self] in
             MainActor.assumeIsolated { self?.playerDrained(generation: token) }
         }
+        newPlayer.onFailure = { [weak self] error in
+            MainActor.assumeIsolated {
+                guard let self, token == self.generation else { return }
+                self.fail(id, error)
+            }
+        }
         player = newPlayer
 
         let ns = spoken.text as NSString
         let tail = start.offset == 0 ? spoken.text : ns.substring(from: start.offset)
         let chunks = Self.chunks(of: tail, limit: Self.chunkLimit).flatMap { chunk in
-            Self.rendered(NSRange(location: chunk.offset + start.offset, length: (chunk.text as NSString).length), of: spoken)
+            let range = NSRange(location: chunk.offset + start.offset, length: (chunk.text as NSString).length)
+            return voice.model == .inworld ? Self.steered(range, of: spoken) : [Chunk(text: chunk.text, offset: range.location)]
         }
         streamTask = Task { @MainActor [weak self] in
             await self?.run(id: id, chunks: chunks, voice: voice, player: newPlayer, generation: token)
         }
+    }
+
+    /// Text for one request, and its UTF-16 offset in the full text.
+    private struct Chunk {
+        let text: String
+        let offset: Int
+        /// `text` with steering tags, for Inworld only. Every other model gets `text`, also when it takes over.
+        var steered: String?
     }
 
     /// Where a stream begins: a UTF-16 offset in the full text, and the word shown there until alignment catches up.
@@ -373,39 +439,87 @@ final class PlaybackController {
 
     // MARK: Streaming
 
-    /// `voice` is fixed per item, even if the picker changes mid-play.
-    private func run(id: UUID, chunks: [(text: String, offset: Int)], voice: Voice, player: MP3StreamPlayer, generation token: Int) async {
+    /// Speaks the chunks in order. `voice` is fixed per item, even if the picker changes mid-play, unless its model fails:
+    /// then the fallback model speaks whatever was not delivered yet, and the rest of the item.
+    ///
+    /// Everything that stops playback on purpose bumps `generation`, so an error under the current generation is always
+    /// a real failure and one under an older generation never is.
+    private func run(id: UUID, chunks: [Chunk], voice: SpeechVoice, player: SpeechPlayer, generation token: Int) async {
+        var voice = voice
+        var waiting = chunks.filter { $0.text.contains { !$0.isWhitespace } }
         do {
-            for chunk in chunks {
-                guard SpeechMarkup.parse(chunk.text).text.contains(where: { !$0.isWhitespace }) else { continue }
-                let base = player.enqueuedDuration
-                var latestChunkStart = base
-                try await InworldSpeech.stream(chunk.text, voice: voice) { [weak self] event in
-                    guard let self, token == self.generation else { throw CancellationError() }
-                    switch event {
-                    case .audio(let data):
-                        latestChunkStart = player.enqueuedDuration
-                        try player.append(data)
-                        if player.startState == .started, case .loading(let loadingID) = self.status {
-                            self.setStatus(.playing(loadingID))
-                            self.startHighlightTimer()
-                        }
-                    case .words(let words, let timebase):
-                        let timeOffset = timebase == .stream ? base : latestChunkStart
-                        self.aligner?.align(words, textOffset: chunk.offset, timeOffset: timeOffset)
-                    }
+            while !waiting.isEmpty {
+                while player.enqueuedDuration - player.currentTime > Self.prefetchDuration {
+                    try await Task.sleep(for: .milliseconds(500))
                 }
                 guard token == generation else { return }
-                if player.enqueuedDuration <= base { throw PlaybackFailure.noAudio }
+                let chunk = waiting.removeFirst()
+                do {
+                    try await speak(chunk, voice: voice, player: player, generation: token)
+                } catch {
+                    guard token == generation else { return }
+                    if voice.model == .fallback { throw error }
+                    if case SpeechPlaybackError.audioSystem = error { throw error }
+                    // Keep what was delivered. A failure in this flush is part of the one being handled.
+                    try? player.endRequest()
+                    if let rest = undelivered(of: chunk, audioEnd: player.enqueuedDuration) { waiting.insert(rest, at: 0) }
+                    guard !waiting.isEmpty else { break }
+                    let reason = error is CancellationError ? PlaybackFailure.interrupted : error
+                    NSLog("cue-tip: %@ could not speak, using %@: %@", voice.model.displayName,
+                          SpeechModel.fallback.displayName, reason.localizedDescription)
+                    fallback = SpeechFallback(model: voice.model, reason: reason.localizedDescription)
+                    voice = SpeechModel.fallback.savedVoice
+                    lastItemVoice = voice
+                }
+                guard token == generation else { return }
             }
-            guard token == generation else { return }
+            guard player.enqueuedDuration > 0 else { throw PlaybackFailure.nothingToRead }
             try player.finish()
-        } catch is CancellationError {
-            return
+            showPlayingIfStarted(player)
         } catch {
             guard token == generation else { return }
             fail(id, error)
         }
+    }
+
+    private func speak(_ chunk: Chunk, voice: SpeechVoice, player: SpeechPlayer, generation token: Int) async throws {
+        let base = player.enqueuedDuration
+        let request = voice.model == .inworld ? chunk.steered ?? chunk.text : chunk.text
+        try await voice.model.engine.stream(request, voice: voice) { [weak self] event in
+            guard let self, token == self.generation else { throw CancellationError() }
+            switch event {
+            case .audio(let audio):
+                try player.append(audio)
+                self.showPlayingIfStarted(player)
+            case .words(let words):
+                self.aligner?.align(words, textOffset: chunk.offset, timeOffset: base)
+            }
+        }
+        guard token == generation else { throw CancellationError() }
+        try player.endRequest()
+        showPlayingIfStarted(player)
+        // Text without a single letter or digit may have nothing to say.
+        if player.enqueuedDuration <= base, !WordAligner.wordRanges(in: chunk.text).isEmpty { throw PlaybackFailure.noAudio }
+    }
+
+    /// The part of a failed chunk after the last word whose audio arrived whole, or nil if nothing is left to say.
+    private func undelivered(of chunk: Chunk, audioEnd: TimeInterval) -> Chunk? {
+        guard let heard = aligner?.discardWords(after: audioEnd, textOffset: chunk.offset) else { return chunk }
+        let ns = chunk.text as NSString
+        var begin = heard - chunk.offset
+        // Skip the punctuation that closes the last word.
+        if begin > 0 {
+            while begin < ns.length, !Self.isWhitespace(ns.character(at: begin)) { begin += 1 }
+        }
+        let rest = ns.substring(from: begin)
+        guard begin == 0 || !WordAligner.wordRanges(in: rest).isEmpty else { return nil }
+        return Chunk(text: rest, offset: chunk.offset + begin)
+    }
+
+    private func showPlayingIfStarted(_ player: SpeechPlayer) {
+        guard player.startState == .started, case .loading(let id) = status else { return }
+        setStatus(.playing(id))
+        startHighlightTimer()
     }
 
     private func playerDrained(generation token: Int) {
@@ -527,17 +641,17 @@ final class PlaybackController {
         return min(maxRate, max(minRate, snapped))
     }
 
-    /// The requests that speak `range` of `spoken`, steering tags included. Usually one; a range whose tags push it over
-    /// the request limit is split in half until each part fits. Offsets are UTF-16 offsets in `spoken.text`.
-    private static func rendered(_ range: NSRange, of spoken: SpokenText) -> [(text: String, offset: Int)] {
+    /// The Inworld requests that speak `range` of `spoken`. Usually one; a range whose steering tags push it over the
+    /// request limit is split in half until each part fits.
+    private static func steered(_ range: NSRange, of spoken: SpokenText) -> [Chunk] {
+        let text = (spoken.text as NSString).substring(with: range)
         let request = SpeechMarkup.render(spoken.text, cues: spoken.cues, in: range)
-        if request.utf16.count <= InworldSpeech.maxUTF16PerRequest { return [(request, range.location)] }
+        if request.utf16.count <= InworldSpeech.maxUTF16PerRequest { return [Chunk(text: text, offset: range.location, steered: request)] }
         guard range.length > 200 else {
-            return [(SpeechMarkup.render(spoken.text, cues: [], in: range), range.location)]
+            return [Chunk(text: text, offset: range.location, steered: SpeechMarkup.render(spoken.text, cues: [], in: range))]
         }
-        let part = (spoken.text as NSString).substring(with: range)
-        return chunks(of: part, limit: range.length / 2 + 1).flatMap { chunk in
-            rendered(NSRange(location: range.location + chunk.offset, length: (chunk.text as NSString).length), of: spoken)
+        return chunks(of: text, limit: range.length / 2 + 1).flatMap { part in
+            steered(NSRange(location: range.location + part.offset, length: (part.text as NSString).length), of: spoken)
         }
     }
 

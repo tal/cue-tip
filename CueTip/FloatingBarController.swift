@@ -34,7 +34,7 @@ private final class FloatingBarPanel: NSPanel {
 }
 
 /// "voices-in-my-head": the rainglass reading pane (spoken text over rainy glass, driven by ReadingPaneDriver), plus
-/// transport, speed and voice controls.
+/// the speech model, transport, speed and voice controls.
 @MainActor
 final class FloatingBarController: NSObject, NSWindowDelegate {
     private static let originDefaultsKey = "floatingBarOrigin"
@@ -65,6 +65,8 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private let stopButton = NSButton()
     private let slowerButton = NSButton()
     private let fasterButton = NSButton()
+    private let speechFallbackTag = NSTextField(labelWithString: "")
+    private let modelPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let voicePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let rateLabel = NSTextField(labelWithString: "1×")
 
@@ -191,6 +193,12 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             refreshRate()
         case .voiceChanged:
             refreshVoice()
+        case .fallbackChanged:
+            refreshHeader()
+            refreshStatus()
+        case .previewFailed(let message):
+            show(reason: .playback)
+            setStatusMessage(message)
         }
     }
 
@@ -227,6 +235,9 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         }
         nameLabel.stringValue = name
         fallbackTag.isHidden = playback.spokenText?.origin != .fallbackStrip
+        speechFallbackTag.stringValue = playback.fallback?.title ?? ""
+        speechFallbackTag.toolTip = playback.fallback?.message
+        speechFallbackTag.isHidden = playback.fallback == nil
     }
 
     /// Playback clears its text when an item finishes, stops or fails; the pane keeps showing the last text so a
@@ -237,16 +248,26 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     }
 
     private func refreshStatus() {
+        defer { statusLabel.toolTip = statusLabel.stringValue }
         if let transientMessage {
             statusLabel.stringValue = transientMessage
             return
         }
+        if case .failed(_, let message) = playback.status {
+            statusLabel.stringValue = message
+            return
+        }
+        // The play button already shows the state; why another voice is speaking is shown nowhere else.
+        if let fallback = playback.fallback {
+            statusLabel.stringValue = fallback.reason
+            return
+        }
         switch playback.status {
+        case .failed: break
         case .idle: statusLabel.stringValue = Self.idleStatusText
         case .loading: statusLabel.stringValue = "Loading…"
         case .playing: statusLabel.stringValue = "Playing"
         case .paused: statusLabel.stringValue = "Paused"
-        case .failed(_, let message): statusLabel.stringValue = message
         }
     }
 
@@ -296,12 +317,30 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     @objc private func fasterClicked(_ sender: Any?) { playback.rate += PlaybackController.rateStep }
 
     @objc private func voicePicked(_ sender: Any?) {
-        guard let raw = voicePopUp.selectedItem?.representedObject as? String, let voice = Voice(rawValue: raw) else { return }
-        playback.selectVoice(voice)
+        if let voice = voicePopUp.selectedItem?.representedObject as? SpeechVoice { playback.selectVoice(voice) }
+    }
+
+    @objc private func modelPicked(_ sender: Any?) {
+        if let model = modelPopUp.selectedItem?.representedObject as? SpeechModel { playback.selectModel(model) }
     }
 
     private func refreshVoice() {
-        voicePopUp.selectItem(at: Voice.allCases.firstIndex(of: playback.voice) ?? 0)
+        let current = playback.voice
+        Self.fill(modelPopUp, with: SpeechModel.allCases, selecting: current.model, title: \.displayName)
+        Self.fill(voicePopUp, with: current.model.engine.voices, selecting: current, title: \.displayName)
+    }
+
+    /// Items are added through the menu: `addItem(withTitle:)` would drop an earlier item with the same title.
+    private static func fill<Choice: Equatable>(
+        _ popUp: NSPopUpButton, with choices: [Choice], selecting selection: Choice, title: (Choice) -> String
+    ) {
+        popUp.removeAllItems()
+        for choice in choices {
+            let item = NSMenuItem(title: title(choice), action: nil, keyEquivalent: "")
+            item.representedObject = choice
+            popUp.menu?.addItem(item)
+        }
+        popUp.selectItem(at: choices.firstIndex(of: selection) ?? 0)
     }
 
     // MARK: Panel construction
@@ -340,6 +379,10 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         fallbackTag.font = .systemFont(ofSize: 10, weight: .medium)
         fallbackTag.textColor = .secondaryLabelColor
         fallbackTag.isHidden = true
+
+        speechFallbackTag.font = .systemFont(ofSize: 10, weight: .medium)
+        speechFallbackTag.textColor = .systemOrange
+        speechFallbackTag.isHidden = true
 
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
@@ -386,19 +429,13 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         configure(slowerButton, symbol: "minus", description: "Slower", action: #selector(slowerClicked))
         configure(fasterButton, symbol: "plus", description: "Faster", action: #selector(fasterClicked))
 
-        voicePopUp.controlSize = .small
-        voicePopUp.font = .systemFont(ofSize: 11)
-        voicePopUp.isBordered = false
-        voicePopUp.setAccessibilityLabel("Voice")
-        voicePopUp.target = self
-        voicePopUp.action = #selector(voicePicked)
-        for voice in Voice.allCases {
-            voicePopUp.addItem(withTitle: voice.displayName)
-            voicePopUp.lastItem?.representedObject = voice.rawValue
-        }
+        configure(modelPopUp, label: "Speech model", action: #selector(modelPicked))
+        configure(voicePopUp, label: "Voice", action: #selector(voicePicked))
+        // Names from a provider can be long.
+        voicePopUp.widthAnchor.constraint(lessThanOrEqualToConstant: 150).isActive = true
         refreshVoice()
 
-        let tagRow = NSStackView(views: [nameLabel, fallbackTag])
+        let tagRow = NSStackView(views: [nameLabel, fallbackTag, speechFallbackTag])
         tagRow.orientation = .horizontal
         tagRow.spacing = 8
         let controls = NSStackView(views: [playPauseButton, skipButton, stopButton, statusLabel, slowerButton, rateLabel, fasterButton, voicePopUp])
@@ -415,6 +452,8 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         effect.addSubview(scroll)
         effect.addSubview(tagRow)
         effect.addSubview(controls)
+        modelPopUp.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(modelPopUp)
         let content = NSLayoutGuide()
         effect.addLayoutGuide(content)
         NSLayoutConstraint.activate([
@@ -430,6 +469,10 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             tagRow.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             tagRow.trailingAnchor.constraint(lessThanOrEqualTo: effect.centerXAnchor, constant: -GlassMetrics.gripHitWidth / 2 - 8),
             tagRow.centerYAnchor.constraint(equalTo: content.topAnchor, constant: Self.headerHeight / 2),
+            // The model selector sits above the text, right of the grip.
+            modelPopUp.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            modelPopUp.leadingAnchor.constraint(greaterThanOrEqualTo: effect.centerXAnchor, constant: GlassMetrics.gripHitWidth / 2 + 8),
+            modelPopUp.centerYAnchor.constraint(equalTo: tagRow.centerYAnchor),
             controls.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             controls.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             controls.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -459,6 +502,15 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
         image.resizingMode = .stretch
         return image
+    }
+
+    private func configure(_ popUp: NSPopUpButton, label: String, action: Selector) {
+        popUp.controlSize = .small
+        popUp.font = .systemFont(ofSize: 11)
+        popUp.isBordered = false
+        popUp.setAccessibilityLabel(label)
+        popUp.target = self
+        popUp.action = action
     }
 
     private func configure(_ button: NSButton, symbol: String, description: String, action: Selector) {

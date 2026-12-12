@@ -4,7 +4,7 @@ Built from `intent.md` plus an interview on 2026-12-09. This document resolves t
 
 ## Summary
 
-cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queue of text to listen to. The **yapsody** Claude Code plugin sends each finished turn's last assistant message over a Unix domain socket. cue-tip rewrites it into speakable prose with Claude Haiku as soon as it arrives, and plays it through Inworld TTS when you choose it. The **voices-in-my-head** floating bar highlights each word using Inworld word timestamps.
+cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queue of text to listen to. The **yapsody** Claude Code plugin sends each finished turn's last assistant message over a Unix domain socket. cue-tip rewrites it into speakable prose with Claude Haiku as soon as it arrives, and plays it through the selected speech model (Inworld by default) when you choose it. The **voices-in-my-head** floating bar highlights each word using the speech model's word timestamps.
 
 ## Decisions
 
@@ -20,14 +20,15 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 | Rewrite model | Claude Haiku, run when the item is enqueued |
 | Rewrite modes | Per item: **Full** (translate the format, keep all content) or **Summary**. The user switches between them. |
 | Rewrite failure, or still running at Play | Play a rules-based markdown strip of the original and mark the item |
-| API keys | Inworld and Anthropic keys are entered in Settings and saved in `UserDefaults`. Environment variables and `.env` files work as fallbacks. |
+| Speech model | Picker above the voice picker: Inworld (default), Cartesia, ElevenLabs, Kokoro (on device), Siri (macOS's own Siri voices, through a private API kept in the helper), Apple. Apple takes over, with a notice, when the selected model cannot speak. Added 2026-12-11. |
+| API keys | Inworld, Cartesia, ElevenLabs and Anthropic keys are entered in Settings and saved in `UserDefaults`. Environment variables and `.env` files work as fallbacks. |
 | Persistence | In memory only. The queue clears on quit. |
 | Auto-play | None by default. Everything waits in the queue. An opt-in **Auto-Advance** setting (off by default) opens the next waiting response when one finishes naturally. A new arrival never auto-opens when idle. |
 | Enqueue signal | A short, subtle sound. No notification and no badge. |
 | Other sources | Global hotkey to read the selection, clipboard, and a paste box in the window |
 | Playback controls | Play/pause, skip and stop, global hotkeys, speed control |
-| Voice | Picker (Settings and floating bar): Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia, Sarah; `inworld-tts-2`. Added 2026-12-09. |
-| Word timing | Inworld word timestamps |
+| Voice | Picker (Settings and floating bar), remembered per speech model. Inworld: Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia, Sarah; `inworld-tts-2`. Added 2026-12-09. |
+| Word timing | Word timestamps from the speech model, in seconds from the start of each request's audio |
 
 ## Components
 
@@ -91,15 +92,16 @@ struct QueueItem {
 - On enqueue, the app starts the **Full** rewrite with Haiku. **Summary** is generated the first time the user selects it, and the result is cached on the item.
 - **Full:** keep all information. Turn tables, lists, paths and inline code into natural spoken prose. Describe long code blocks instead of reading them.
 - **Summary:** a short spoken summary of the outcome.
-- **Delivery:** both rewrites carry Inworld steering tags such as `[say warmly with an upbeat pace]` and `[reset]`, chosen by Haiku from the meaning of the message. `SpeechMarkup` separates them from the text, so the tags reach Inworld but are never displayed, counted or highlighted. Original and fallback text is spoken without steering.
+- **Delivery:** both rewrites carry Inworld steering tags such as `[say warmly with an upbeat pace]` and `[reset]`, chosen by Haiku from the meaning of the message. `SpeechMarkup` separates them from the text, so the tags reach Inworld but are never displayed, counted or highlighted. Original and fallback text is spoken without steering. The other speech models get the text without tags, also when Apple takes over from Inworld.
 - **Fallback:** if Play is pressed while the rewrite is `pending` or `failed`, play a deterministic markdown strip of the original. The item shows a "fallback" marker.
 - The original text is always kept and can be played via **Original**.
 - The API call runs in the bundled helper, as Inworld calls do today, so the app never holds keys.
 
 ### 5. Playback
 
-- Streaming MP3 from Inworld, via the existing `SpeechService` helper and `MP3StreamPlayer`.
-- **Speed control:** about 0.75× to 2×, applied through Inworld `speakingRate` or player rate. Which of the two to use is decided during implementation.
+- Streaming MP3 from Inworld, via the existing `SpeechService` helper. Since 2026-12-11 every speech model feeds `SpeechPlayer`, which takes MP3 or PCM.
+- **Speed control:** about 0.75× to 2×, applied by the player (AudioQueue time-pitch), so it works the same for every speech model and changes at once.
+- **Fallback:** when the selected model fails, Apple speaks from the first word that had not arrived, and the window shows which model failed and why. The saved model does not change. Stop, skip, pause and seek never trigger it. If Apple fails too, playback stops with an error; there is no second fallback.
 - **Auto-advance (setting, default off):** with it off, playback stops when the item ends. With it on, a natural finish (not skip or stop) opens the oldest unplayed item, else the oldest paused one. It is driven by its own natural-finish event.
 - Changing the item, the text version or the rewrite mode cancels the current stream. This is the current behavior.
 - **Global hotkeys (defaults to choose during implementation):**
@@ -122,7 +124,7 @@ struct QueueItem {
   - the app is launched again while it is already running
 - It hides when playback ends, unless the user opened it by hotkey or relaunch.
 - It is draggable and remembers its position between launches (in `UserDefaults`, separate from the queue).
-- It highlights the current word using Inworld word timestamps, matched against the text being spoken.
+- It highlights the current word using the speech model's word timestamps, matched against the text being spoken.
 
 ### 6a. Response cards
 
@@ -154,7 +156,7 @@ struct QueueItem {
 | Sandbox vs. reading the selection | The Accessibility API (`AXUIElement`) is not available to sandboxed apps. Reading the selection may require dropping the sandbox or using a simulated ⌘C plus the pasteboard. Decide before building. |
 | Socket path length | `sun_path` is limited to 104 bytes. The container path is close to that limit for long usernames. A short symlink or `$TMPDIR` may be needed. |
 | Hotkey defaults | Choose the bindings and check them for conflicts. A settings UI may come later. |
-| Speed | Choose between Inworld `speakingRate`, which needs a new request on each change, and local time-stretch, which is instant. |
+| Speed | Decided: local time-stretch, which is instant and works for every speech model. Inworld `speakingRate` would need a new request on each change. |
 | Key UI | A future Settings pane, probably backed by the Keychain, will replace `.env`. |
 | Summary threshold | Summary is on demand only. There is no automatic length threshold in v1. |
 

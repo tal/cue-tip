@@ -1,0 +1,90 @@
+import Foundation
+
+/// The speech models offered in the model selector, in menu order. Raw values are saved in UserDefaults.
+enum SpeechModel: String, CaseIterable, Sendable {
+    case inworld
+    case cartesia
+    case elevenLabs
+    case kokoro
+    case siri
+    case apple
+
+    static let defaultsKey = "speechModel"
+    static let defaultModel: SpeechModel = .inworld
+    /// Speaks when the selected model cannot. It needs no key, network or download.
+    static let fallback: SpeechModel = .apple
+
+    var displayName: String {
+        switch self {
+        case .inworld: return "Inworld"
+        case .cartesia: return "Cartesia"
+        case .elevenLabs: return "ElevenLabs"
+        case .kokoro: return "Kokoro"
+        case .siri: return "Siri"
+        case .apple: return "Apple"
+        }
+    }
+
+    /// The name with where it runs, for menus and Settings.
+    var menuTitle: String {
+        switch self {
+        case .inworld, .cartesia, .elevenLabs: return displayName
+        case .kokoro, .siri, .apple: return "\(displayName) (On This Mac)"
+        }
+    }
+
+    @MainActor
+    var engine: SpeechEngine {
+        switch self {
+        case .inworld: return InworldSpeech.shared
+        case .cartesia: return CartesiaSpeech.shared
+        case .elevenLabs: return ElevenLabsSpeech.shared
+        case .kokoro: return KokoroSpeech.shared
+        case .siri: return SiriSpeech.shared
+        case .apple: return AppleSpeech.shared
+        }
+    }
+
+    static func saved() -> SpeechModel {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(SpeechModel.init(rawValue:)) ?? defaultModel
+    }
+
+    func save() { UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey) }
+
+    // MARK: Voice
+
+    /// Where this model's voice ID is saved. Inworld keeps the key it had when it was the only model.
+    /// No dots: `@AppStorage` does not observe keys that contain them.
+    var voiceDefaultsKey: String {
+        switch self {
+        case .inworld: return "voice"
+        case .cartesia, .elevenLabs, .kokoro, .siri, .apple: return "\(rawValue)Voice"
+        }
+    }
+
+    /// The saved voice, or the engine's default if none is saved or the saved one is no longer offered.
+    @MainActor
+    var savedVoice: SpeechVoice {
+        let id = UserDefaults.standard.string(forKey: voiceDefaultsKey)
+        return engine.voices.first { $0.id == id } ?? engine.defaultVoice
+    }
+}
+
+/// A voice of one model. `id` is whatever the model's API calls the voice.
+struct SpeechVoice: Hashable, Sendable {
+    let model: SpeechModel
+    let id: String
+    let displayName: String
+
+    /// The name without the description that can follow it, as in "Heart (American)", "Daniel, United Kingdom" or
+    /// "George - Storyteller".
+    private var spokenName: String {
+        let end = ["(", ",", " - "].compactMap { displayName.range(of: $0)?.lowerBound }.min() ?? displayName.endIndex
+        let name = displayName[..<end].trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? displayName : name
+    }
+
+    var previewText: String { "Hi, I'm \(spokenName). This is how I sound." }
+
+    func save() { UserDefaults.standard.set(id, forKey: model.voiceDefaultsKey) }
+}

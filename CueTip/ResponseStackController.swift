@@ -146,7 +146,7 @@ final class ResponseStackController {
         playbackToken = playback.addObserver { [weak self] event in
             switch event {
             case .statusChanged, .rateChanged: self?.scheduleSync()
-            case .textChanged, .wordChanged, .voiceChanged: break
+            case .textChanged, .wordChanged, .voiceChanged, .fallbackChanged, .previewFailed: break
             }
         }
         settingsToken = settingsStore.addObserver { [weak self] settings in

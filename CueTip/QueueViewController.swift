@@ -323,11 +323,11 @@ final class QueueViewController: NSViewController, NSTableViewDataSource, NSTabl
     private func playbackEvent(_ event: PlaybackEvent) {
         guard isViewLoaded else { return }
         switch event {
-        case .statusChanged:
+        case .statusChanged, .fallbackChanged:
             refreshPlaybackControls()
         case .rateChanged:
             refreshSpeed()
-        case .textChanged, .wordChanged, .voiceChanged:
+        case .textChanged, .wordChanged, .voiceChanged, .previewFailed:
             break
         }
     }
@@ -552,7 +552,9 @@ final class QueueViewController: NSViewController, NSTableViewDataSource, NSTabl
         let active = playback.currentItemID != nil
         skipButton.isEnabled = active
         stopButton.isEnabled = active
+        if active, let fallback = playback.fallback { message += " with \(fallback.message)" }
         playbackStatus.stringValue = message
+        playbackStatus.toolTip = message
         refreshSpeed()
     }
 

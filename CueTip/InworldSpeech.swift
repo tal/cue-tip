@@ -1,155 +1,28 @@
 import Foundation
 
-struct WordTiming: Sendable, Equatable {
-    let word: String
-    let start: TimeInterval
-    let end: TimeInterval
-}
+/// Inworld's cloud voices, through the speech helper. Audio is MP3.
+@MainActor
+final class InworldSpeech: SpeechEngine {
+    static let shared = InworldSpeech()
 
-enum WordTimebase: String, Sendable, Decodable { case stream, chunk }
-
-enum SpeechStreamEvent: Sendable {
-    case audio(Data)
-    case words([WordTiming], WordTimebase)
-}
-
-enum HelperError: LocalizedError, Equatable {
-    case status(Int, message: String?)
-    case invalidOutput
-    case launchFailed(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .status(let code, let message):
-            switch code {
-            case 401, 403:
-                return "The API rejected the key. Check it in cue-tip Settings."
-            case 428:
-                if let name = message?.split(separator: " ").first,
-                   let key = APIKey(rawValue: String(name)) {
-                    return "Add your \(key.label) in cue-tip Settings."
-                }
-                return "Add your API keys in cue-tip Settings."
-            case 429:
-                return "The API usage limit was reached. Try again later."
-            case 413:
-                return "Too long to rewrite."
-            case 422:
-                return "The rewrite came back unusable."
-            default:
-                return "The speech helper failed (status \(code))."
-            }
-        case .invalidOutput:
-            return "The speech helper stopped unexpectedly."
-        case .launchFailed:
-            return "The speech helper is missing."
-        }
-    }
-}
-
-// MARK: - Helper runner
-
-private struct HelperRequest: Encodable {
-    let op: String
-    let mode: String?
-    let voice: String?
-    let text: String
-    let apiKey: String?
-}
-
-private struct HelperLine: Decodable {
-    struct Word: Decodable {
-        let w: String
-        let s: Double
-        let e: Double
-    }
-    let audio: Data?
-    let words: [Word]?
-    let timebase: WordTimebase?
-    let text: String?
-    let status: Int?
-    let message: String?
-}
-
-private enum HelperRunner {
-    /// Spawns the helper, writes the envelope, and delivers each NDJSON line on the main actor until a terminal status.
-    @MainActor
-    static func run(_ request: HelperRequest, onLine: (HelperLine) throws -> Void) async throws {
-        let process = Process()
-        process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/CueTipSpeechService")
-        if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            process.arguments = [support.appendingPathComponent("CueTip/.env").path]
-        }
-        if let developmentConfig = ProcessInfo.processInfo.environment["CUETIP_BACKEND_ENV_FILE"] {
-            process.arguments = [developmentConfig] + (process.arguments ?? [])
-        }
-
-        let input = Pipe()
-        let output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
-            throw HelperError.launchFailed(error.localizedDescription)
-        }
-
-        try await withTaskCancellationHandler {
-            defer {
-                if process.isRunning { process.terminate() }
-            }
-            try Task.checkCancellation()
-            let payload = try JSONEncoder().encode(request)
-            let writer = input.fileHandleForWriting
-            // Write off the main actor: payloads above the pipe buffer would otherwise block the UI until the
-            // helper drains stdin. SIGPIPE is ignored process-wide (AppDelegate), so a dead helper yields EPIPE here.
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    try writer.write(contentsOf: payload)
-                } catch {
-                    // The helper may have exited already; its output (if any) still decides the result.
-                }
-                try? writer.close()
-            }
-
-            let decoder = JSONDecoder()
-            for try await line in output.fileHandleForReading.bytes.lines {
-                try Task.checkCancellation()
-                guard let event = try? decoder.decode(HelperLine.self, from: Data(line.utf8)) else {
-                    throw HelperError.invalidOutput
-                }
-                if let status = event.status {
-                    guard status == 200 else { throw HelperError.status(status, message: event.message) }
-                    return
-                }
-                try onLine(event)
-            }
-            try Task.checkCancellation()
-            throw HelperError.invalidOutput
-        } onCancel: {
-            if process.isRunning { process.terminate() }
-        }
-    }
-}
-
-// MARK: - Public API
-
-enum InworldSpeech {
+    /// The helper's limit (SpeechService/HelperProtocol.swift). Above `chunkLimit`, which leaves room for steering tags.
     static let maxUTF16PerRequest = 4_000
 
-    /// Spawns the helper with {"op":"speak","voice":voice,"text":text}. Events arrive on main in order; a words event follows the
-    /// audio event of the same upstream message. Returns on status 200.
-    @MainActor
-    static func stream(_ text: String, voice: Voice, onEvent: @MainActor (SpeechStreamEvent) throws -> Void) async throws {
-        let request = HelperRequest(op: "speak", mode: nil, voice: voice.rawValue, text: text, apiKey: APIKey.inworld.savedValue)
-        try await HelperRunner.run(request) { line in
-            if let audio = line.audio, !audio.isEmpty {
-                try onEvent(.audio(audio))
-            }
-            if let words = line.words, !words.isEmpty {
-                let timings = words.map { WordTiming(word: $0.w, start: $0.s, end: $0.e) }
-                try onEvent(.words(timings, line.timebase ?? .stream))
+    /// IDs are Inworld voice IDs; the speech helper keeps its own copy of this list as an allowlist
+    /// (SpeechService/main.swift).
+    let voices = ["Aoife", "Evelyn", "Heather", "Indi", "Joanne", "Seraphine", "Tahlia", "Sarah"].map {
+        SpeechVoice(model: .inworld, id: $0, displayName: $0)
+    }
+    var defaultVoice: SpeechVoice { voices[0] }
+
+    func stream(_ text: String, voice: SpeechVoice, onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
+        let request = HelperRequest(op: "speak", voice: voice.id, text: text, apiKey: APIKey.inworld.savedValue)
+        try await SpeechHelper.speak(request, audio: { .mp3($0) }) { event in
+            // Inworld times each steering tag as a word. The text on screen has none, and the only brackets sent are tags.
+            if case .words(let words) = event {
+                try onEvent(.words(words.filter { !SpeechMarkup.isTag($0.word) }))
+            } else {
+                try onEvent(event)
             }
         }
     }
@@ -162,8 +35,8 @@ enum HaikuRewrite {
     @MainActor
     static func rewrite(_ text: String, mode: RewriteMode) async throws -> String {
         var result: String?
-        let request = HelperRequest(op: "rewrite", mode: mode.rawValue, voice: nil, text: text, apiKey: APIKey.anthropic.savedValue)
-        try await HelperRunner.run(request) { line in
+        let request = HelperRequest(op: "rewrite", mode: mode.rawValue, text: text, apiKey: APIKey.anthropic.savedValue)
+        try await SpeechHelper.run(request) { line in
             if let text = line.text { result = text }
         }
         guard let result, !result.isEmpty else { throw HelperError.invalidOutput }

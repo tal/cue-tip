@@ -4,7 +4,7 @@ import Foundation
 ///
 /// `index` is the token index in the full item text (the same indexing as `WordAligner.wordRanges(in:)`), `range` is in
 /// full-text UTF-16. `start` and `end` are media seconds on the current player's timeline: the same clock as
-/// `MP3StreamPlayer.currentTime`, so after a restart they are relative to the restarted stream.
+/// `SpeechPlayer.currentTime`, so after a restart they are relative to the restarted stream.
 struct AlignedWord: Equatable {
     let index: Int
     let range: NSRange
@@ -14,7 +14,7 @@ struct AlignedWord: Equatable {
 
 /// Matches timed words from the speech backend onto word ranges of the spoken text.
 ///
-/// Inworld reports whitespace-delimited words, so the text is tokenised the same way: a path such as
+/// Engines report whitespace-delimited words, so the text is tokenised the same way: a path such as
 /// `/Users/tal/docs/spec.md` or a compound such as `state-of-the-art` is one token on both sides. Both sides
 /// are normalised to lowercase alphanumerics before comparison.
 struct WordAligner {
@@ -23,6 +23,8 @@ struct WordAligner {
     /// Extra tokens searched per consecutive miss, so one unmatched word cannot stall the rest of the chunk.
     private static let missWidening = 6
     private static let maxWindow = 64
+    /// Reported word ends and the audio's length can disagree by a rounding step.
+    private static let deliveredTolerance: TimeInterval = 0.05
 
     private struct Token {
         let range: NSRange
@@ -58,7 +60,7 @@ struct WordAligner {
             }
             consecutiveMisses = 0
         }
-        for word in words where !SpeechMarkup.isTag(word.word) {
+        for word in words {
             let key = WordAligner.normalize(word.word)
             guard !key.isEmpty, cursor < tokens.count else { continue }
             let window = min(Self.maxWindow, Self.lookahead + consecutiveMisses * Self.missWidening)
@@ -76,6 +78,21 @@ struct WordAligner {
             ))
             cursor = hit + 1
         }
+    }
+
+    /// Forgets the words of a request that failed partway and were not fully delivered, so another request can speak them.
+    ///
+    /// `textOffset` is where the failed request's text starts and `time` is where its audio ended. Returns the UTF-16
+    /// offset just after the last word that was delivered whole, or `textOffset` if none was.
+    mutating func discardWords(after time: TimeInterval, textOffset: Int) -> Int {
+        entries.removeAll { $0.range.location >= textOffset && $0.end > time + Self.deliveredTolerance }
+        consecutiveMisses = 0
+        guard let last = entries.filter({ $0.range.location >= textOffset }).max(by: { $0.index < $1.index }) else {
+            cursor = tokens.firstIndex { $0.range.location >= textOffset } ?? tokens.count
+            return textOffset
+        }
+        cursor = last.index + 1
+        return NSMaxRange(last.range)
     }
 
     /// The last aligned word whose start time is at or before `time`.
