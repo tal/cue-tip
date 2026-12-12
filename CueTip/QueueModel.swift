@@ -9,13 +9,16 @@ enum FallbackMarker: Sendable, Equatable { case none, usedFallback }
 
 struct RewriteResult: Sendable, Equatable {
     var state: RewriteState
-    var text: String?            // non-nil only when state == .ready
+    var text: String?            // non-nil only when state == .ready; free of steering tags
+    var cues: [SpeechCue] = []   // how to deliver `text`
     var failureReason: String?   // set only when state == .failed
 
     static let pending = RewriteResult(state: .pending, text: nil, failureReason: nil)
 
-    static func ready(_ text: String) -> RewriteResult {
-        RewriteResult(state: .ready, text: text, failureReason: nil)
+    /// `marked` is the rewrite as the model wrote it, with inline steering tags.
+    static func ready(_ marked: String) -> RewriteResult {
+        let (text, cues) = SpeechMarkup.parse(marked)
+        return RewriteResult(state: .ready, text: text, cues: cues, failureReason: nil)
     }
 
     static func failed(_ reason: String) -> RewriteResult {
@@ -67,6 +70,7 @@ enum SpokenOrigin: Sendable, Equatable { case rewrite(RewriteMode), fallbackStri
 struct SpokenText: Sendable, Equatable {
     let text: String
     let origin: SpokenOrigin
+    var cues: [SpeechCue] = []
 }
 
 extension QueueItem {
@@ -78,7 +82,7 @@ extension QueueItem {
             return SpokenText(text: original, origin: .original)
         case .speakable:
             if let result = rewrites[selectedMode], result.state == .ready, let text = result.text {
-                return SpokenText(text: text, origin: .rewrite(selectedMode))
+                return SpokenText(text: text, origin: .rewrite(selectedMode), cues: result.cues)
             }
             return SpokenText(text: MarkdownStrip.strip(original), origin: .fallbackStrip)
         }

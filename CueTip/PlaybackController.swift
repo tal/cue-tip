@@ -287,7 +287,9 @@ final class PlaybackController {
 
         let ns = spoken.text as NSString
         let tail = start.offset == 0 ? spoken.text : ns.substring(from: start.offset)
-        let chunks = Self.chunks(of: tail, limit: Self.chunkLimit).map { ($0.text, $0.offset + start.offset) }
+        let chunks = Self.chunks(of: tail, limit: Self.chunkLimit).flatMap { chunk in
+            Self.rendered(NSRange(location: chunk.offset + start.offset, length: (chunk.text as NSString).length), of: spoken)
+        }
         streamTask = Task { @MainActor [weak self] in
             await self?.run(id: id, chunks: chunks, voice: voice, player: newPlayer, generation: token)
         }
@@ -375,7 +377,7 @@ final class PlaybackController {
     private func run(id: UUID, chunks: [(text: String, offset: Int)], voice: Voice, player: MP3StreamPlayer, generation token: Int) async {
         do {
             for chunk in chunks {
-                guard chunk.text.contains(where: { !$0.isWhitespace }) else { continue }
+                guard SpeechMarkup.parse(chunk.text).text.contains(where: { !$0.isWhitespace }) else { continue }
                 let base = player.enqueuedDuration
                 var latestChunkStart = base
                 try await InworldSpeech.stream(chunk.text, voice: voice) { [weak self] event in
@@ -523,6 +525,20 @@ final class PlaybackController {
     private static func normalize(rate: Float) -> Float {
         let snapped = (rate / rateStep).rounded() * rateStep
         return min(maxRate, max(minRate, snapped))
+    }
+
+    /// The requests that speak `range` of `spoken`, steering tags included. Usually one; a range whose tags push it over
+    /// the request limit is split in half until each part fits. Offsets are UTF-16 offsets in `spoken.text`.
+    private static func rendered(_ range: NSRange, of spoken: SpokenText) -> [(text: String, offset: Int)] {
+        let request = SpeechMarkup.render(spoken.text, cues: spoken.cues, in: range)
+        if request.utf16.count <= InworldSpeech.maxUTF16PerRequest { return [(request, range.location)] }
+        guard range.length > 200 else {
+            return [(SpeechMarkup.render(spoken.text, cues: [], in: range), range.location)]
+        }
+        let part = (spoken.text as NSString).substring(with: range)
+        return chunks(of: part, limit: range.length / 2 + 1).flatMap { chunk in
+            rendered(NSRange(location: range.location + chunk.offset, length: (chunk.text as NSString).length), of: spoken)
+        }
     }
 
     /// Splits at paragraph, then sentence, then whitespace boundaries; offsets are UTF-16 offsets in `text`.

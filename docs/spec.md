@@ -91,6 +91,7 @@ struct QueueItem {
 - On enqueue, the app starts the **Full** rewrite with Haiku. **Summary** is generated the first time the user selects it, and the result is cached on the item.
 - **Full:** keep all information. Turn tables, lists, paths and inline code into natural spoken prose. Describe long code blocks instead of reading them.
 - **Summary:** a short spoken summary of the outcome.
+- **Delivery:** both rewrites carry Inworld steering tags such as `[say warmly with an upbeat pace]` and `[reset]`, chosen by Haiku from the meaning of the message. `SpeechMarkup` separates them from the text, so the tags reach Inworld but are never displayed, counted or highlighted. Original and fallback text is spoken without steering.
 - **Fallback:** if Play is pressed while the rewrite is `pending` or `failed`, play a deterministic markdown strip of the original. The item shows a "fallback" marker.
 - The original text is always kept and can be played via **Original**.
 - The API call runs in the bundled helper, as Inworld calls do today, so the app never holds keys.

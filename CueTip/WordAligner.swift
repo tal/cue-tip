@@ -58,7 +58,7 @@ struct WordAligner {
             }
             consecutiveMisses = 0
         }
-        for word in words {
+        for word in words where !SpeechMarkup.isTag(word.word) {
             let key = WordAligner.normalize(word.word)
             guard !key.isEmpty, cursor < tokens.count else { continue }
             let window = min(Self.maxWindow, Self.lookahead + consecutiveMisses * Self.missWidening)
