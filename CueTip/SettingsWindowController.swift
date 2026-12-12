@@ -31,14 +31,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let paneDefaultsKey = "settings.selectedPane"
     private static let contentWidth: CGFloat = 520
     private static let standardHeight: CGFloat = 244
-    private static let playbackHeight: CGFloat = 264
+    private static let playbackHeight: CGFloat = 330
     private static let bindingsHeight: CGFloat = 454
     private let panes = SettingsTabViewController()
     private let apiKeys = NSHostingController(rootView: AnyView(APIKeysSettingsView().id(UUID())))
     private let hotkeys: HotkeyManager
     private var paneHeights: [ObjectIdentifier: CGFloat] = [:]
 
-    init(playback: PlaybackController, hotkeys: HotkeyManager) {
+    init(playback: PlaybackController, hotkeys: HotkeyManager, showGlassTuning: @escaping () -> Void) {
         self.hotkeys = hotkeys
         let contentSize = NSSize(width: Self.contentWidth, height: Self.standardHeight)
         let window = SettingsWindow(
@@ -55,7 +55,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         panes.tabStyle = .toolbar
         panes.canPropagateSelectedChildViewControllerTitle = false
         addPane(apiKeys, title: "API Keys", icon: "key.horizontal")
-        addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback)),
+        addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback, showGlassTuning: showGlassTuning)),
                 title: "Playback", icon: "waveform", height: Self.playbackHeight)
         let keyBindings = NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys))
         addPane(keyBindings, title: "Key Bindings", icon: "keyboard", height: Self.bindingsHeight)
@@ -253,6 +253,7 @@ private struct APIKeysSettingsView: View {
 
 private struct PlaybackSettingsView: View {
     let playback: PlaybackController
+    let showGlassTuning: () -> Void
 
     @AppStorage(Voice.defaultsKey) private var voice = Voice.fallback
     @AppStorage(PlaybackController.rateDefaultsKey) private var rate = 1.0
@@ -287,6 +288,14 @@ private struct PlaybackSettingsView: View {
                 } label: {
                     Text("Keep Response Cards On Screen")
                     Text("Dismissed responses stay in the queue.")
+                }
+            }
+            Section {
+                LabeledContent {
+                    Button("Glass Tuning…", action: showGlassTuning)
+                } label: {
+                    Text("Glass Appearance")
+                    Text("Adjust the rain, glass and response cards.")
                 }
             }
         }

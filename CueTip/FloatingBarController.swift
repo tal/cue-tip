@@ -112,6 +112,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     var glassSettingsStore: GlassSettingsStore { glass.settingsStore }
 
     func toggleGlassTuning() { glass.toggleTuningPanel() }
+    func showGlassTuning() { glass.showTuningPanel() }
 
     /// The screen the reading pane is on, or nil while it is hidden or off-screen.
     var paneScreen: NSScreen? { panel.isVisible ? panel.screen : nil }

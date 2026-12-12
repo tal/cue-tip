@@ -18,7 +18,7 @@ open build/Build/Products/Debug/cue-tip.app
 
 ## Glass tuning panel
 
-Choose **Glass Tuning…** from the menu bar item or press ⌥⌘D (the default shortcut). The panel floats without taking focus. The Glass section controls rain, drop size, condensation, rebead time, bead darkness, and running drops.
+Open **Settings… → Playback** and click **Glass Tuning…**, or press ⌥⌘D (the default shortcut). The panel floats without taking focus. The Glass section controls rain, drop size, condensation, rebead time, bead darkness, and running drops.
 
 | Background control | Range (default) | Effect |
 |---|---|---|
@@ -79,7 +79,7 @@ Each queued response gets a glass card that slides in already tucked at the righ
 - Switching away from a response partway leaves it paused. Within the original on-screen time, an eligible card returns peeking with a grey glyph and "paused · m:ss left". Clicking resumes from that word. If the spoken text changed since (a rewrite landed or the mode changed), it restarts from the top.
 - A new arrival never starts playing by itself when idle.
 - Keyboard: **⌃⌥⌘R** focuses the newest card (beeps if there are none). Up/Down move between cards, Return or Space opens, Escape gives up focus.
-- **Auto-Advance to Next Response** (menu bar, off by default): when a response finishes naturally (not skip or stop), the oldest unplayed item opens next, else the oldest paused one. Saved in `UserDefaults` as `autoAdvance` (`on` / `off`).
+- **Auto-Advance to Next Response** (**Settings → Playback**, off by default): when a response finishes naturally (not skip or stop), the oldest unplayed item opens next, else the oldest paused one. Saved in `UserDefaults` as `autoAdvance` (`on` / `off`).
 - Project colours and thread labels are saved in `UserDefaults` under `responseCards.palette`. The turn colour cycle starts fresh when the app restarts.
 - The Card tunables are in the glass tuning panel (see above).
 
@@ -91,10 +91,16 @@ Each queued response gets a glass card that slides in already tucked at the righ
 | Skip | Stops and marks the item played |
 | Stop | Stops and restores the item's previous state |
 | Read Clipboard / Read Selection | Enqueues the text and plays it at once |
-| Show voices-in-my-head | Toggles the floating bar |
+| Show / Hide voices-in-my-head | Toggles the floating bar. The title follows whether it is showing. |
+
+Speed, voice, auto-advance and glass tuning are in **Settings → Playback**:
+
+| Setting | What it does |
+|---|---|
+| Voice | Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia or Sarah (remembered). Also on the floating bar, where picking one speaks a short sample unless something is playing. |
+| Speed | 0.75× to 2× in 0.25 steps (remembered). Also on the floating bar. |
 | Auto-Advance to Next Response | Off by default. Opens the next waiting response when one finishes naturally (remembered) |
-| Speed | 0.75× to 2× in 0.25 steps (remembered) |
-| Voice | Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia or Sarah (remembered). Picking one speaks a short sample unless something is playing. Also on the floating bar. |
+| Glass Tuning… | Opens the glass tuning panel |
 
 The main window lists items grouped by Claude session, with a detail pane, a Speakable/Original switch, a paste box with **Add**, and playback controls.
 

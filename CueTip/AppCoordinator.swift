@@ -13,7 +13,9 @@ final class AppCoordinator {
     private lazy var hotkeys = HotkeyManager { [weak self] action in self?.handle(action) }
     private var statusItem: StatusItemController?
     private var window: NSWindow?
-    private lazy var settingsWindow = SettingsWindowController(playback: playback, hotkeys: hotkeys)
+    private lazy var settingsWindow = SettingsWindowController(
+        playback: playback, hotkeys: hotkeys, showGlassTuning: { [weak bar] in bar?.showGlassTuning() }
+    )
     private var storeToken: ObservationToken?
     private var finishObserver: NSObjectProtocol?
     private var responseStack: ResponseStackController?
@@ -74,11 +76,6 @@ final class AppCoordinator {
     }
 
     // MARK: Auto-advance
-
-    var autoAdvance: AutoAdvance {
-        get { playback.autoAdvance }
-        set { playback.autoAdvance = newValue }
-    }
 
     /// With auto-advance on, opens the oldest unplayed response, else the oldest paused one (from its place).
     /// Does nothing if something else started in the meantime.

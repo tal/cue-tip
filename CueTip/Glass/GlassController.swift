@@ -88,6 +88,10 @@ final class GlassController {
         tuningPanel.toggle()
     }
 
+    func showTuningPanel() {
+        tuningPanel.show()
+    }
+
     func teardown() {
         playbackToken?.cancel()
         playbackToken = nil

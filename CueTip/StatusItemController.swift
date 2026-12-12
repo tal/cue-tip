@@ -60,41 +60,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         add(to: menu, title("Read Clipboard", for: .readClipboard), #selector(readClipboard))
         add(to: menu, title("Read Selection", for: .readSelection), #selector(readSelection))
-        add(to: menu, title("Show voices-in-my-head", for: .toggleFloatingBar), #selector(toggleBar))
-
-        add(to: menu, title("Glass Tuning…", for: .glassTuning), #selector(toggleGlassTuning))
-
-        let speedItem = NSMenuItem(title: "Speed", action: nil, keyEquivalent: "")
-        let speedMenu = NSMenu(title: "Speed")
-        speedMenu.autoenablesItems = false
-        var value = PlaybackController.minRate
-        while value <= PlaybackController.maxRate + 0.001 {
-            let item = NSMenuItem(title: String(format: "%g×", value), action: #selector(setSpeed(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = value
-            item.state = abs(playback.rate - value) < 0.001 ? .on : .off
-            speedMenu.addItem(item)
-            value += PlaybackController.rateStep
+        let barTitle: String
+        switch coordinator.bar.visibility {
+        case .hidden: barTitle = "Show voices-in-my-head"
+        case .visible: barTitle = "Hide voices-in-my-head"
         }
-        speedItem.submenu = speedMenu
-        menu.addItem(speedItem)
-
-        let voiceItem = NSMenuItem(title: "Voice", action: nil, keyEquivalent: "")
-        let voiceMenu = NSMenu(title: "Voice")
-        voiceMenu.autoenablesItems = false
-        for voice in Voice.allCases {
-            let item = NSMenuItem(title: voice.displayName, action: #selector(setVoice(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = voice.rawValue
-            item.state = playback.voice == voice ? .on : .off
-            voiceMenu.addItem(item)
-        }
-        voiceItem.submenu = voiceMenu
-        menu.addItem(voiceItem)
-
-        let advanceItem = add(to: menu, "Auto-Advance to Next Response", #selector(toggleAutoAdvance))
-        advanceItem.state = coordinator.autoAdvance == .on ? .on : .off
-        advanceItem.toolTip = "When a response finishes on its own, open the oldest waiting one."
+        add(to: menu, title(barTitle, for: .toggleFloatingBar), #selector(toggleBar))
 
         menu.addItem(.separator())
         add(to: menu, "Quit cue-tip", #selector(quit))
@@ -106,14 +77,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return "\(base)  \(suffix)"
     }
 
-    @discardableResult
-    private func add(to menu: NSMenu, _ title: String, _ selector: Selector, enabled: Bool = true) -> NSMenuItem {
+    private func add(to menu: NSMenu, _ title: String, _ selector: Selector, enabled: Bool = true) {
         // No keyEquivalent: global hotkeys are shown in the title only.
         let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
         item.target = self
         item.isEnabled = enabled
         menu.addItem(item)
-        return item
     }
 
     @objc private func openWindow() { coordinator.openMainWindow() }
@@ -124,22 +93,5 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func readClipboard() { coordinator.readClipboard() }
     @objc private func readSelection() { coordinator.readSelection() }
     @objc private func toggleBar() { coordinator.bar.toggle() }
-    @objc private func toggleGlassTuning() { coordinator.bar.toggleGlassTuning() }
     @objc private func quit() { NSApp.terminate(nil) }
-
-    @objc private func toggleAutoAdvance() {
-        switch coordinator.autoAdvance {
-        case .on: coordinator.autoAdvance = .off
-        case .off: coordinator.autoAdvance = .on
-        }
-    }
-
-    @objc private func setVoice(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let voice = Voice(rawValue: raw) else { return }
-        coordinator.playback.selectVoice(voice)
-    }
-
-    @objc private func setSpeed(_ sender: NSMenuItem) {
-        if let value = sender.representedObject as? Float { coordinator.playback.rate = value }
-    }
 }
