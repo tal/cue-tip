@@ -35,8 +35,8 @@
 		A00000000000000000000025 = {isa = PBXBuildFile; fileRef = A00000000000000000000023; settings = {ATTRIBUTES = (CodeSignOnCopy); }; };
 		A00000000000000000000026 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000024); runOnlyForDeploymentPostprocessing = 0; };
 		A00000000000000000000027 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000028, A00000000000000000000029); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		A00000000000000000000028 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Debug; };
-		A00000000000000000000029 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Release; };
+		A00000000000000000000028 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; }; name = Debug; };
+		A00000000000000000000029 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; }; name = Release; };
 		A0000000000000000000002A = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = Contents/Helpers; dstSubfolderSpec = 1; files = (A00000000000000000000025); name = "Embed Speech Helper"; runOnlyForDeploymentPostprocessing = 0; };
 		A0000000000000000000002C = {isa = PBXTargetDependency; target = A00000000000000000000020; targetProxy = A0000000000000000000002D; };
 		A0000000000000000000002D = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = A00000000000000000000020; remoteInfo = CueTipSpeechService; };
