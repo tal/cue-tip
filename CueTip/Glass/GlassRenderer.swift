@@ -29,7 +29,7 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
         // Must match GlassShaderCommon.h byte for byte; checked in every build configuration.
         precondition(MemoryLayout<MaskUniforms>.stride == 96, "MaskUniforms layout drifted from GlassShaderCommon.h")
         precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.brushMode) == 64, "MaskUniforms.brushMode offset")
-        precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.arcDepth) == 80, "MaskUniforms.arcDepth offset")
+        precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.wiperSlant) == 80, "MaskUniforms.wiperSlant offset")
         precondition(MemoryLayout<GlassUniforms>.stride == 160, "GlassUniforms layout drifted from GlassShaderCommon.h")
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.motionMode) == 112, "GlassUniforms.motionMode offset")
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.glowStrength) == 136, "GlassUniforms.glowStrength offset")
@@ -126,7 +126,7 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
             mu.brushMode = GlassFeature.on.shaderValue
             mu.brush = SIMD4<Float>(Float(a.x), Float(a.y), Float(b.x), Float(b.y))
         }
-        mu.arcDepth = reading.arcDepth
+        mu.wiperSlant = reading.wiperSlant
         mu.shiftY = reading.shiftY
         mu.wiperX = reading.wiperX
         mu.lineStartX = reading.lineStartX
@@ -167,7 +167,7 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
             u.runningDropFrequency = input.settings.runningDropFrequency
             u.motionMode = input.motion.rawValue
             u.transparencyMode = input.transparency.rawValue
-            u.arcDepth = reading.arcDepth
+            u.wiperSlant = reading.wiperSlant
             u.glowStrength = reading.glowStrength
             u.wordRect = reading.wordRect
             u.wordMode = reading.glow.shaderValue
@@ -196,11 +196,11 @@ private struct ReadingUniforms {
     var wiperX: Float = 0
     var lineStartX: Float = 0
     var shiftY: Float = 0
-    var arcDepth: Float
+    var wiperSlant: Float
     var glowStrength: Float
 
     init(input: GlassFrameInput) {
-        arcDepth = input.settings.arcDepth
+        wiperSlant = input.settings.wiperSlant
         glowStrength = input.settings.glowStrength
         guard let reading = input.reading else { return }
         shiftY = Float(reading.shiftY.rounded())

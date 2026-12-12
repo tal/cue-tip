@@ -43,12 +43,12 @@ kernel void wipeMaskUpdate(texture2d<float, access::read>  prevMask [[texture(0)
     // 3. Re-bead: a fully wiped texel decays from 1 to 0 over rebeadSeconds.
     m = max(m - u.dt / max(u.rebeadSeconds, 0.1), 0.0);
 
-    // 4. Line wiper. Mockup FS_MASK block, verbatim apart from ss() and the tunable arc depth.
+    // 4. Line wiper. Mockup FS_MASK block, with a straight leaning squeegee edge instead of the arc.
     if (u.wiperMode == GLASS_FEATURE_ON) {
         float yc = u.lineRect.y + u.lineRect.w * 0.5;
         float hh = u.lineRect.w * 0.5 + 7.0;
         float ny = (q.y - yc) / hh;
-        float xe = u.wiperX - u.arcDepth * ny * ny;
+        float xe = u.wiperX + u.wiperSlant * ny;
         float band = ss(1.0, 0.78, abs(ny));
         float hx = ss(xe + 1.0, xe - 1.0, q.x) * ss(u.lineStartX - 18.0, u.lineStartX - 8.0, q.x);
         m = max(m, band * hx);

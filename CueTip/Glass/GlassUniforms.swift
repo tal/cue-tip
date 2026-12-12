@@ -75,7 +75,7 @@ struct GlassReadingInput {
     var lineRect: CGRect?
     /// Left edge of the current line's first word.
     var lineStartX: CGFloat
-    /// Leading x of the wiper on the current line.
+    /// X of the wiper blade's centre on the current line (spoken point + wiperLead); top and bottom lean ±wiperSlant.
     var wiperX: CGFloat
     /// Bright ridge + dark line at the wiper edge (only meaningful while lineRect is non-nil).
     var ridge: GlassFeature
@@ -102,7 +102,7 @@ struct MaskUniforms {
     var wiperMode: UInt32 = GlassFeature.off.shaderValue
     var sweepMode: UInt32 = GlassFeature.off.shaderValue
     var clearMode: UInt32 = GlassMaskReset.keep.rawValue
-    var arcDepth: Float = 16
+    var wiperSlant: Float = 5
     var _pad0: UInt32 = 0
     var _pad1: UInt32 = 0
     var _pad2: UInt32 = 0
@@ -133,7 +133,7 @@ struct GlassUniforms {
     var wordMode: UInt32 = GlassFeature.off.shaderValue
     var wiperMode: UInt32 = GlassFeature.off.shaderValue
     var sweepMode: UInt32 = GlassFeature.off.shaderValue
-    var arcDepth: Float = 16
+    var wiperSlant: Float = 5
     var glowStrength: Float = 1
     var _pad2: UInt32 = 0
     // Haze brightness, haze warmth, surface grain and edge sheen.
