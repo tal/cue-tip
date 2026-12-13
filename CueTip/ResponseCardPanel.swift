@@ -28,9 +28,9 @@ final class ResponseCardPanel: NSPanel {
 
     private let root: CardRootView
 
-    init(itemID: UUID, content: ResponseCardContent, cardWidth: CGFloat) {
+    init(itemID: UUID, content: ResponseCardContent, cardWidth: CGFloat, settingsStore: GlassSettingsStore) {
         self.itemID = itemID
-        self.cardView = ResponseCardView(content: content)
+        self.cardView = ResponseCardView(content: content, settingsStore: settingsStore)
         self.root = CardRootView()
         super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
                    styleMask: [.borderless, .nonactivatingPanel],

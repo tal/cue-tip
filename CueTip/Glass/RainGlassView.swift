@@ -1,21 +1,33 @@
 import AppKit
 import MetalKit
 
+/// Frozen glass keeps its last frame on screen and draws nothing.
+enum GlassAnimation { case running, frozen }
+
 @MainActor
 final class RainGlassView: MTKView {
     let renderer: GlassRenderer
     var onHoverChange: ((GlassHover) -> Void)?
 
+    /// The last frame no longer fits: the view became visible, or its size or backing scale changed.
+    var onFrameStale: (() -> Void)?
+    var animation: GlassAnimation = .running {
+        didSet { syncPause() }
+    }
+
     private var hoverArea: NSTrackingArea?
     private var occlusionObserver: NSObjectProtocol?
 
-    convenience init?(glassFrame frame: NSRect) {
+    /// `startTime` is where the rain's clock starts, in seconds.
+    convenience init?(glassFrame frame: NSRect, framesPerSecond: Int = GlassMetrics.preferredFramesPerSecond,
+                      startTime: Double = 0) {
         guard let device = MTLCreateSystemDefaultDevice() else {
             NSLog("cue-tip: glass renderer unavailable (no Metal device)")
             return nil
         }
-        guard let renderer = GlassRenderer(device: device, colorPixelFormat: .bgra8Unorm) else { return nil }
+        guard let renderer = GlassRenderer(device: device, colorPixelFormat: .bgra8Unorm, startTime: startTime) else { return nil }
         self.init(frame: frame, device: device, renderer: renderer)
+        preferredFramesPerSecond = framesPerSecond
     }
 
     private init(frame: NSRect, device: MTLDevice, renderer: GlassRenderer) {
@@ -27,7 +39,6 @@ final class RainGlassView: MTKView {
         framebufferOnly = true
         colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         enableSetNeedsDisplay = false
-        preferredFramesPerSecond = GlassMetrics.preferredFramesPerSecond
         isPaused = true
         wantsLayer = true
         layer?.isOpaque = false
@@ -56,6 +67,17 @@ final class RainGlassView: MTKView {
     override func mouseEntered(with event: NSEvent) { onHoverChange?(.inside) }
     override func mouseExited(with event: NSEvent) { onHoverChange?(.outside) }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        let oldSize = frame.size
+        super.setFrameSize(newSize)
+        if newSize != oldSize { onFrameStale?() }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        onFrameStale?()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let o = occlusionObserver {
@@ -72,14 +94,19 @@ final class RainGlassView: MTKView {
         syncPauseToOcclusion()
     }
 
+    private func syncPause() {
+        let isVisible = window?.occlusionState.contains(.visible) ?? false
+        isPaused = !isVisible || animation == .frozen
+    }
+
     private func syncPauseToOcclusion() {
+        syncPause()
         guard let window, window.occlusionState.contains(.visible) else {
-            isPaused = true
             // A hidden window does not reliably get mouseExited, so clear hover here.
             onHoverChange?(.outside)
             return
         }
-        isPaused = false
+        onFrameStale?()
         let pointer = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         onHoverChange?(bounds.contains(pointer) ? .inside : .outside)
     }

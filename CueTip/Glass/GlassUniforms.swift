@@ -15,8 +15,22 @@ enum GlassFeature: String {
     }
 }
 
-enum GlassMotion: UInt32 { case animated = 0, still = 1 }
-enum GlassTransparency: UInt32 { case glass = 0, smoked = 1 }
+enum GlassMotion: UInt32 {
+    case animated = 0, still = 1
+
+    @MainActor static var current: GlassMotion {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .still : .animated
+    }
+}
+
+enum GlassTransparency: UInt32 {
+    case glass = 0, smoked = 1
+
+    @MainActor static var current: GlassTransparency {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? .smoked : .glass
+    }
+}
+
 enum GlassMaskReset: UInt32 { case keep = 0, clear = 1 }
 enum GlassHover { case outside, inside }
 
@@ -54,9 +68,51 @@ enum GlassMetrics {
     static let maskThreadgroupSize = 16
 }
 
-/// Per-frame input that GlassController hands to the renderer.
+/// Condensation on a piece of glass, easing towards what its playback phase and hover call for.
+struct GlassFog {
+    private(set) var level: Float
+
+    init(condensation: Float, phase: GlassPlaybackPhase, hover: GlassHover) {
+        level = Self.target(condensation: condensation, phase: phase, hover: hover)
+    }
+
+    mutating func advance(dt: Float, condensation: Float, phase: GlassPlaybackPhase, hover: GlassHover) {
+        let target = Self.target(condensation: condensation, phase: phase, hover: hover)
+        level += (target - level) * min(1, dt * easeRate(towards: target, phase: phase))
+    }
+
+    /// Whether the fog is close enough to its target that easing further would not show.
+    func isSettled(condensation: Float, phase: GlassPlaybackPhase, hover: GlassHover) -> Bool {
+        abs(Self.target(condensation: condensation, phase: phase, hover: hover) - level) < 0.005
+    }
+
+    /// Fog clears at the normal rate, but while paused or idle it comes back faster.
+    private func easeRate(towards target: Float, phase: GlassPlaybackPhase) -> Float {
+        switch phase {
+        case .pausedOrIdle where target > level: return GlassMetrics.pausedFogReturnRate
+        case .playing, .pausedOrIdle: return GlassMetrics.fogEaseRate
+        }
+    }
+
+    private static func target(condensation: Float, phase: GlassPlaybackPhase, hover: GlassHover) -> Float {
+        let phaseFactor: Float
+        switch phase {
+        case .playing: phaseFactor = 1
+        case .pausedOrIdle: phaseFactor = GlassMetrics.pausedFogFactor
+        }
+        let hoverFactor: Float
+        switch hover {
+        case .inside: hoverFactor = GlassMetrics.hoverFogFactor
+        case .outside: hoverFactor = 1
+        }
+        return min(1, condensation * phaseFactor * hoverFactor)
+    }
+}
+
+/// Per-frame input that GlassController (the pane) or CardGlass (a response card) hands to the renderer.
 struct GlassFrameInput {
     var settings: GlassSettings
+    var cornerRadius: CGFloat
     var fog: Float
     var motion: GlassMotion
     var transparency: GlassTransparency

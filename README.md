@@ -72,9 +72,10 @@ To remove a saved key, clear its field and click **Remove**. For an empty field,
 
 ## Response cards
 
-Each queued response gets a glass card that slides in already tucked at the right edge of the reading pane's screen. Hover or focus a card to widen it and preview as many lines as fit at its fixed height. Click the card to open the full response in the reading pane.
+Each queued response gets a card of the reading pane's rainy glass that slides in already tucked at the right edge of the reading pane's screen. Hover or focus a card to widen it and preview as many lines as fit at its fixed height. Click the card to open the full response in the reading pane.
 
 - The stack shows up to six cards, with up to three of the newest waiting turns per project. Cards fade out 45 seconds after their responses arrive by default. Change this in **Settings → Playback → Keep Response Cards On Screen** (15 seconds to 15 minutes, or until opened). Changes apply immediately, including to cards already showing. The countdown pauses while the Mac is locked or asleep. The responses stay in the queue.
+- The Glass and Background controls in the tuning panel apply to the cards as well as the pane. Waiting cards are fogged; the fog clears from a card while it is open. Cards show a still frame of the rain; they redraw only while their fog clears or returns. Dragging does not wipe a card. Without Metal, cards use a plain tinted blur.
 - The outer band uses the project colour. The inner band cycles through pink, blue and green for successive turns within each project. The expanded card also shows the project name, thread label and reading time.
 - Clicking a card loads that response into the reading pane and plays it. A finished item's card leaves the stack; the item stays in the queue window.
 - Switching away from a response partway leaves it paused. Within the original on-screen time, an eligible card returns peeking with a grey glyph and "paused · m:ss left". Clicking resumes from that word. If the spoken text changed since (a rewrite landed or the mode changed), it restarts from the top.

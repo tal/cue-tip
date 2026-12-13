@@ -2,12 +2,45 @@ import Metal
 import MetalKit
 import QuartzCore
 
+/// The compiled shaders, built once and shared by the pane and every response card.
+@MainActor
+private struct GlassPipelines {
+    let mask: MTLComputePipelineState
+    let render: MTLRenderPipelineState
+
+    private static var cached: (device: UInt64, format: MTLPixelFormat, pipelines: GlassPipelines)?
+
+    static func shared(device: MTLDevice, colorPixelFormat: MTLPixelFormat) -> GlassPipelines? {
+        if let cached, cached.device == device.registryID, cached.format == colorPixelFormat { return cached.pipelines }
+        guard let library = device.makeDefaultLibrary() else {
+            NSLog("cue-tip: glass renderer unavailable (no default Metal library)")
+            return nil
+        }
+        guard let maskFn = library.makeFunction(name: "wipeMaskUpdate"),
+              let vertexFn = library.makeFunction(name: "glassVertex"),
+              let fragmentFn = library.makeFunction(name: "glassFragment") else {
+            NSLog("cue-tip: glass renderer unavailable (missing shader function)")
+            return nil
+        }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = vertexFn
+        desc.fragmentFunction = fragmentFn
+        desc.colorAttachments[0].pixelFormat = colorPixelFormat
+        desc.colorAttachments[0].isBlendingEnabled = false
+        do {
+            let pipelines = GlassPipelines(mask: try device.makeComputePipelineState(function: maskFn),
+                                           render: try device.makeRenderPipelineState(descriptor: desc))
+            cached = (device.registryID, colorPixelFormat, pipelines)
+            return pipelines
+        } catch {
+            NSLog("cue-tip: glass renderer unavailable (%@)", error.localizedDescription)
+            return nil
+        }
+    }
+}
+
 @MainActor
 final class GlassRenderer: NSObject, MTKViewDelegate {
-    static let maskFunctionName = "wipeMaskUpdate"
-    static let vertexFunctionName = "glassVertex"
-    static let fragmentFunctionName = "glassFragment"
-
     /// Called once per draw with the clamped dt (seconds). Returning nil skips the frame.
     var frameInputProvider: ((Float) -> GlassFrameInput?)?
 
@@ -23,9 +56,9 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
     private var pendingShiftY: Float = 0
 
     private var lastTime: CFTimeInterval?
-    private var clock: Double = 0
+    private var clock: Double
 
-    init?(device: MTLDevice, colorPixelFormat: MTLPixelFormat) {
+    init?(device: MTLDevice, colorPixelFormat: MTLPixelFormat, startTime: Double) {
         // Must match GlassShaderCommon.h byte for byte; checked in every build configuration.
         precondition(MemoryLayout<MaskUniforms>.stride == 96, "MaskUniforms layout drifted from GlassShaderCommon.h")
         precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.brushMode) == 64, "MaskUniforms.brushMode offset")
@@ -36,35 +69,12 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.glowColor) == 160, "GlassUniforms.glowColor offset")
         self.device = device
 
-        func fail(_ reason: String) -> Bool {
-            NSLog("cue-tip: glass renderer unavailable (%@)", reason)
-            return false
-        }
-
-        guard let library = device.makeDefaultLibrary() else {
-            _ = fail("no default Metal library")
-            return nil
-        }
-        guard let maskFn = library.makeFunction(name: Self.maskFunctionName),
-              let vertexFn = library.makeFunction(name: Self.vertexFunctionName),
-              let fragmentFn = library.makeFunction(name: Self.fragmentFunctionName) else {
-            _ = fail("missing shader function")
-            return nil
-        }
-        do {
-            maskPipeline = try device.makeComputePipelineState(function: maskFn)
-            let desc = MTLRenderPipelineDescriptor()
-            desc.vertexFunction = vertexFn
-            desc.fragmentFunction = fragmentFn
-            desc.colorAttachments[0].pixelFormat = colorPixelFormat
-            desc.colorAttachments[0].isBlendingEnabled = false
-            renderPipeline = try device.makeRenderPipelineState(descriptor: desc)
-        } catch {
-            _ = fail(error.localizedDescription)
-            return nil
-        }
+        self.clock = startTime
+        guard let pipelines = GlassPipelines.shared(device: device, colorPixelFormat: colorPixelFormat) else { return nil }
+        maskPipeline = pipelines.mask
+        renderPipeline = pipelines.render
         guard let q = device.makeCommandQueue() else {
-            _ = fail("no command queue")
+            NSLog("cue-tip: glass renderer unavailable (no command queue)")
             return nil
         }
         queue = q
@@ -156,7 +166,7 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
             u.paneHeight = Float(bounds.height)
             u.drawableWidth = Float(view.drawableSize.width)
             u.drawableHeight = Float(view.drawableSize.height)
-            u.cornerRadius = Float(GlassMetrics.cornerRadius)
+            u.cornerRadius = Float(input.cornerRadius)
             u.rain = input.settings.rain
             u.dropSize = input.settings.dropSize
             u.fog = input.fog

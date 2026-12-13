@@ -27,7 +27,7 @@ final class GlassController {
     private var phase: GlassPlaybackPhase
     private var motion: GlassMotion
     private var transparency: GlassTransparency
-    private var fog: Float = 0
+    private var fog: GlassFog
     private var pendingStroke: GlassBrushStroke = .idle
     private var wipe: WipeGesture = .idle
 
@@ -42,8 +42,9 @@ final class GlassController {
     init(playback: PlaybackController) {
         settingsStore = GlassSettingsStore()
         phase = GlassPlaybackPhase(playback.status)
-        motion = Self.currentMotion()
-        transparency = Self.currentTransparency()
+        motion = .current
+        transparency = .current
+        fog = GlassFog(condensation: settingsStore.settings.condensation, phase: phase, hover: .outside)
         playbackToken = playback.addObserver { [weak self] event in
             if case .statusChanged(let status) = event { self?.phase = GlassPlaybackPhase(status) }
         }
@@ -80,8 +81,6 @@ final class GlassController {
             view.renderer.frameInputProvider = { [weak self] dt in self?.nextFrameInput(dt: dt) }
             glassView = view
         }
-
-        fog = fogTarget()
     }
 
     func toggleTuningPanel() {
@@ -105,42 +104,20 @@ final class GlassController {
     // MARK: Per-frame input
 
     private func nextFrameInput(dt: Float) -> GlassFrameInput? {
-        let target = fogTarget()
-        fog += (target - fog) * min(1, dt * fogEaseRate(towards: target))
+        fog.advance(dt: dt, condensation: settingsStore.settings.condensation, phase: phase, hover: hover)
         let brush = pendingStroke
         pendingStroke = .idle
         let reading = readingProvider?(TimeInterval(dt))
         return GlassFrameInput(
             settings: settingsStore.settings,
-            fog: fog,
+            cornerRadius: GlassMetrics.cornerRadius,
+            fog: fog.level,
             motion: motion,
             transparency: transparency,
             textBand: currentTextBand(),
             brush: brush,
             reading: reading
         )
-    }
-
-    /// Fog clears at the normal rate, but while paused or idle it comes back faster.
-    private func fogEaseRate(towards target: Float) -> Float {
-        switch phase {
-        case .pausedOrIdle where target > fog: return GlassMetrics.pausedFogReturnRate
-        case .playing, .pausedOrIdle: return GlassMetrics.fogEaseRate
-        }
-    }
-
-    private func fogTarget() -> Float {
-        let phaseFactor: Float
-        switch phase {
-        case .playing: phaseFactor = 1
-        case .pausedOrIdle: phaseFactor = GlassMetrics.pausedFogFactor
-        }
-        let hoverFactor: Float
-        switch hover {
-        case .inside: hoverFactor = GlassMetrics.hoverFogFactor
-        case .outside: hoverFactor = 1
-        }
-        return min(1, settingsStore.settings.condensation * phaseFactor * hoverFactor)
     }
 
     /// The scroll view's rect in pane space, re-read every frame so layout changes are picked up.
@@ -152,16 +129,8 @@ final class GlassController {
     // MARK: Accessibility
 
     private func refreshAccessibility() {
-        motion = Self.currentMotion()
-        transparency = Self.currentTransparency()
-    }
-
-    private static func currentMotion() -> GlassMotion {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .still : .animated
-    }
-
-    private static func currentTransparency() -> GlassTransparency {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? .smoked : .glass
+        motion = .current
+        transparency = .current
     }
 
     // MARK: Wipe gesture

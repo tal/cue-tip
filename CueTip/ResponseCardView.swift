@@ -17,7 +17,7 @@ struct ResponseCardContent: Equatable {
     var accessibilityText: String
 }
 
-/// The drawn notification card, with a response preview when expanded.
+/// The notification card: the reading pane's rainy glass with the project's colours, and a response preview when expanded.
 @MainActor
 final class ResponseCardView: NSView {
     // Mockup `.note`: padding 12px 14px 12px 32px, 12px gap, 18px radius.
@@ -41,17 +41,27 @@ final class ResponseCardView: NSView {
     private static let bodyTop = padTop + headerLineHeight + bodyGap
     private static let bodyHeight = cardHeight - bodyTop - padBottom
 
-    private static let labelGrey = NSColor(srgbRed: 0x9a / 255, green: 0xa6 / 255, blue: 0xb2 / 255, alpha: 1)
+    private static let labelGrey = NSColor(srgbRed: 0xd3 / 255, green: 0xda / 255, blue: 0xe2 / 255, alpha: 1)
     private static let pausedGrey = NSColor(srgbRed: 0xc4 / 255, green: 0xcc / 255, blue: 0xd4 / 255, alpha: 1)
     private static let ink = NSColor(srgbRed: 0xee / 255, green: 0xf1 / 255, blue: 0xf4 / 255, alpha: 1)
     private static let amber = NSColor(srgbRed: 1, green: 0xd0 / 255, blue: 0x8a / 255, alpha: 1)
+
+    /// Keeps text readable when the window behind the glass is bright, as in the reading pane.
+    private static func textShadow() -> NSShadow {
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor(white: 0, alpha: 0.55)
+        shadow.shadowBlurRadius = 3
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        return shadow
+    }
 
     var onPress: (() -> Void)?
 
     private(set) var content: ResponseCardContent
 
     private let effect = NSVisualEffectView()
-    private let tintLayer = CALayer()
+    /// nil without Metal.
+    private let glass: CardGlass?
     private let washLayer = CAGradientLayer()
     private let projectBand = CAShapeLayer()
     private let turnBand = CAShapeLayer()
@@ -65,8 +75,9 @@ final class ResponseCardView: NSView {
 
     override var isFlipped: Bool { true }
 
-    init(content: ResponseCardContent) {
+    init(content: ResponseCardContent, settingsStore: GlassSettingsStore) {
         self.content = content
+        glass = CardGlass(settingsStore: settingsStore, cornerRadius: Self.cornerRadius)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = Self.cornerRadius
@@ -76,19 +87,21 @@ final class ResponseCardView: NSView {
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
-        effect.appearance = NSAppearance(named: .darkAqua)
+        effect.appearance = NSAppearance(named: .vibrantDark)
         effect.autoresizingMask = [.width, .height]
         addSubview(effect)
+        if let glass { effect.addSubview(glass.view) }
 
-        // Everything else is drawn in a plain layer-backed overlay above the blur.
+        // Everything else is drawn in a plain layer-backed overlay above the glass.
         let overlay = FlippedView()
         overlay.wantsLayer = true
         overlay.autoresizingMask = [.width, .height]
         addSubview(overlay)
         guard let base = overlay.layer else { return }
 
-        tintLayer.backgroundColor = NSColor(srgbRed: 30 / 255, green: 34 / 255, blue: 42 / 255, alpha: 0.6).cgColor
-        base.addSublayer(tintLayer)
+        if glass == nil {
+            base.backgroundColor = NSColor(srgbRed: 30 / 255, green: 34 / 255, blue: 42 / 255, alpha: 0.6).cgColor
+        }
 
         washLayer.startPoint = CGPoint(x: 0, y: 0.5)
         washLayer.endPoint = CGPoint(x: 1, y: 0.5)
@@ -117,6 +130,7 @@ final class ResponseCardView: NSView {
             label.isEditable = false
             label.isSelectable = false
             label.setAccessibilityElement(false)
+            label.shadow = Self.textShadow()
             overlay.addSubview(label)
         }
         headerLeft.font = Self.headerFont
@@ -165,11 +179,6 @@ final class ResponseCardView: NSView {
         headerRight.stringValue = content.when
         abbrLabel.attributedStringValue = Self.tracked(content.abbreviation, font: Self.abbrFont,
                                                        color: content.projectColor, kern: 0.57, alignment: .center)
-        let abbrShadow = NSShadow()
-        abbrShadow.shadowColor = NSColor(white: 0, alpha: 0.5)
-        abbrShadow.shadowOffset = NSSize(width: 0, height: -1)
-        abbrShadow.shadowBlurRadius = 2
-        abbrLabel.shadow = abbrShadow
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -200,6 +209,7 @@ final class ResponseCardView: NSView {
         headerLeft.isHidden = !expanded
         headerRight.isHidden = !expanded
         body.isHidden = !expanded
+        glass?.hover = expanded ? .inside : .outside
     }
 
     // MARK: Layout
@@ -211,7 +221,7 @@ final class ResponseCardView: NSView {
         CATransaction.setDisableActions(true)
         effect.frame = b
         effect.maskImage = Self.roundedMask(radius: Self.cornerRadius)
-        tintLayer.frame = b
+        glass?.view.frame = effect.bounds
         washLayer.frame = CGRect(x: 0, y: 0, width: 40, height: b.height)
         let (projectPath, turnPath) = Self.bandPaths(height: b.height)
         projectBand.path = projectPath
@@ -233,6 +243,7 @@ final class ResponseCardView: NSView {
         body.preferredMaxLayoutWidth = bodyWidth
         body.frame = NSRect(x: bodyX - 2, y: Self.bodyTop,
                             width: bodyWidth + 4, height: Self.bodyHeight)
+        glass?.textBand = CGRect(x: bodyX, y: Self.padBottom, width: bodyWidth, height: b.height - Self.padTop - Self.padBottom)
     }
 
     // MARK: Mouse

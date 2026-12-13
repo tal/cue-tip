@@ -391,7 +391,7 @@ final class ResponseStackController {
     /// slot instead of sliding down across the stack from the top.
     private func makeCard(for item: QueueItem, content: ResponseCardContent, cardTop: CGFloat) {
         let width = CGFloat(settingsStore.settings.cardWidth)
-        let panel = ResponseCardPanel(itemID: item.id, content: content, cardWidth: width)
+        let panel = ResponseCardPanel(itemID: item.id, content: content, cardWidth: width, settingsStore: settingsStore)
         let id = item.id
         panel.cardView.onPress = { [weak self] in self?.open(id) }
         panel.onKeyCommand = { [weak self] command in self?.handleKey(command, from: id) }
