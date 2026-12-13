@@ -100,8 +100,16 @@ final class ProjectPalette {
 
     // MARK: - Names
 
+    /// The main checkout a directory belongs to, so a linked worktree (e.g. Claude's
+    /// `claude-worktrees/eager-spence-1dede3`) is named after its repo, not its random folder.
+    /// Falls back to the nearest `.git` ancestor, then the directory itself.
+    nonisolated static func projectRoot(of directory: String) -> String {
+        let local = localRoot(of: directory)
+        return GitCommonDir.mainCheckout(of: local) ?? local
+    }
+
     /// Nearest ancestor (including itself) containing `.git` as a directory or file; else the directory itself.
-    static func projectRoot(of directory: String) -> String {
+    nonisolated static func localRoot(of directory: String) -> String {
         let fm = FileManager.default
         var url = URL(fileURLWithPath: directory).standardizedFileURL
         while true {
@@ -134,5 +142,60 @@ final class ProjectPalette {
 
     private func save() {
         if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: Self.defaultsKey) }
+    }
+}
+
+/// Resolves a checkout to its main repo through `git rev-parse --git-common-dir`. A linked
+/// worktree's common dir is the main repo's `.git`, so its parent is the real project folder.
+/// Results (including failures) are cached per directory, so git runs once per checkout.
+enum GitCommonDir {
+    private enum Lookup { case found(String), missing }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: Lookup] = [:]
+
+    static func mainCheckout(of directory: String) -> String? {
+        lock.lock()
+        let cached = cache[directory]
+        lock.unlock()
+        if let cached {
+            if case .found(let path) = cached { return path }
+            return nil
+        }
+        let resolved = resolve(directory)
+        lock.lock()
+        cache[directory] = resolved.map(Lookup.found) ?? .missing
+        lock.unlock()
+        return resolved
+    }
+
+    private static func resolve(_ directory: String) -> String? {
+        guard FileManager.default.fileExists(atPath: (directory as NSString).appendingPathComponent(".git")) else {
+            return nil
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", directory, "rev-parse", "--path-format=absolute", "--git-common-dir"]
+        var env = ProcessInfo.processInfo.environment
+        for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"] { env[key] = nil }
+        process.environment = env
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+
+        // Never let a hung git stall the caller (this runs on the main actor).
+        let deadline = Date().addingTimeInterval(2)
+        while process.isRunning, Date() < deadline { usleep(5_000) }
+        if process.isRunning { process.terminate(); return nil }
+        guard process.terminationStatus == 0 else { return nil }
+
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        guard let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        let commonDir = URL(fileURLWithPath: raw).standardizedFileURL
+        // Normal repo: `<root>/.git` → `<root>`. A bare repo has no `.git` child, so it is the root itself.
+        let root = commonDir.lastPathComponent == ".git" ? commonDir.deletingLastPathComponent() : commonDir
+        return root.path
     }
 }

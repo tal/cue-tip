@@ -114,7 +114,7 @@ final class QueueStore {
                  createdAt: Date = Date()) -> QueueItem {
         let projectName: String?
         if let dir = projectDir, !dir.isEmpty {
-            let last = URL(fileURLWithPath: dir).lastPathComponent
+            let last = URL(fileURLWithPath: ProjectPalette.projectRoot(of: dir)).lastPathComponent
             projectName = last.isEmpty ? nil : last
         } else {
             projectName = nil
