@@ -136,6 +136,11 @@ final class AppCoordinator {
         window?.bringToFront()
     }
 
+    /// When "Clear All and Pause" on a response card ends, or nil if cards aren't paused.
+    var responseCardsPausedUntil: Date? { responseStack?.pausedUntil }
+
+    func resumeResponseCards() { responseStack?.resumeCards() }
+
     func openSettings() {
         settingsWindow.showWindow(nil)
     }

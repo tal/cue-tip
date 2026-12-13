@@ -135,7 +135,8 @@ struct QueueItem {
 - Cards enter tucked and stay 94pt tall. Hover or keyboard focus widens the card to show as many lines of the original response as fit. The glass panel controls peek width (68pt) and expanded card width (340pt).
 - Clicking a card loads the response into the pane as before. A finished item's card leaves; the item stays in the store and the queue window.
 - Paused-partway items can return as peeking cards with "paused · m:ss left" within their original on-screen time.
-- Keyboard: ⌃⌥⌘R focuses the newest card; Up/Down move, Return/Space open, Escape gives up focus.
+- An open card has an 18pt × button at its top left. Click: clear this card. Press and hold (0.5 s): a menu with Clear This One, Clear All, Clear All and Pause for 5 Minutes. Cleared items stay in the store; playing one again undoes its dismissal. During a pause (wall-clock 5 minutes) arriving responses are cleared on arrival and stay cleared afterwards; the menu bar offers Resume Response Cards. The same three are VoiceOver custom actions.
+- Keyboard: ⌃⌥⌘R focuses the newest card; Up/Down move, Return/Space open, Delete clears (focus moves to the next card), Escape gives up focus.
 - Existing queue window and store are unchanged.
 
 ### 7. Other sources

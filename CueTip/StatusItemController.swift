@@ -66,6 +66,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         case .visible: barTitle = "Hide voices-in-my-head"
         }
         add(to: menu, title(barTitle, for: .toggleFloatingBar), #selector(toggleBar))
+        if let until = coordinator.responseCardsPausedUntil {
+            let time = until.formatted(date: .omitted, time: .shortened)
+            add(to: menu, "Resume Response Cards (Paused Until \(time))", #selector(resumeCards))
+        }
 
         menu.addItem(.separator())
         add(to: menu, "Quit cue-tip", #selector(quit))
@@ -93,5 +97,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func readClipboard() { coordinator.readClipboard() }
     @objc private func readSelection() { coordinator.readSelection() }
     @objc private func toggleBar() { coordinator.bar.toggle() }
+    @objc private func resumeCards() { coordinator.resumeResponseCards() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

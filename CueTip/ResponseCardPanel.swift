@@ -8,7 +8,7 @@ enum CardKeyPolicy: Equatable { case keyboardFocus, clickOnly }
 enum CardFocus: Equatable { case focused, unfocused }
 
 /// Keys a focused card handles.
-enum CardKeyCommand { case previous, next, open, resign }
+enum CardKeyCommand { case previous, next, open, dismiss, resign }
 
 /// One borderless, non-activating, floating panel holding one response card. The panel frame covers only the
 /// on-screen slice of the card plus shadow padding: the card is pinned to the panel's left and clipped on the right,
@@ -123,6 +123,8 @@ final class ResponseCardPanel: NSPanel {
         case 48: onKeyCommand?(mods == [.shift] ? .previous : .next)   // tab
         case 36, 76, 49:                            // return, keypad enter, space
             if !event.isARepeat { onKeyCommand?(.open) }
+        case 51, 117:                               // delete, forward delete
+            if !event.isARepeat { onKeyCommand?(.dismiss) }
         case 53: onKeyCommand?(.resign)             // escape
         default: return true                        // swallow other typing instead of beeping
         }

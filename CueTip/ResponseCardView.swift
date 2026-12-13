@@ -3,6 +3,9 @@ import AppKit
 /// Whether a card is a fresh response or one the user switched away from partway.
 enum CardGlyphState: Equatable { case fresh, pausedPartway }
 
+/// What the card's dismiss button asked for: a click clears this card; press and hold offers the other two.
+enum CardDismissal: Equatable { case thisOne, all, allAndPause }
+
 /// Everything a response card shows. Built by `ResponseStackController` from a `QueueItem`.
 struct ResponseCardContent: Equatable {
     var text: String
@@ -56,6 +59,7 @@ final class ResponseCardView: NSView {
     }
 
     var onPress: (() -> Void)?
+    var onDismiss: ((CardDismissal) -> Void)?
 
     private(set) var content: ResponseCardContent
 
@@ -71,6 +75,7 @@ final class ResponseCardView: NSView {
     private let headerRight = NSTextField(labelWithString: "")
     private let body = NSTextField(wrappingLabelWithString: "")
     private let abbrLabel = NSTextField(labelWithString: "")
+    private let dismissButton = CardDismissButton()
     private var expanded = false
 
     override var isFlipped: Bool { true }
@@ -151,8 +156,24 @@ final class ResponseCardView: NSView {
         body.cell?.truncatesLastVisibleLine = true
         body.isHidden = true
 
+        // Top left, over the bands, like a macOS notification's close button. Shown while the card is open.
+        dismissButton.isHidden = true
+        dismissButton.onDismiss = { [weak self] dismissal in self?.onDismiss?(dismissal) }
+        addSubview(dismissButton)
+
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
+        setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: CardDismissButton.title(.thisOne)) { [weak self] in
+                self?.onDismiss?(.thisOne); return true
+            },
+            NSAccessibilityCustomAction(name: CardDismissButton.title(.all)) { [weak self] in
+                self?.onDismiss?(.all); return true
+            },
+            NSAccessibilityCustomAction(name: CardDismissButton.title(.allAndPause)) { [weak self] in
+                self?.onDismiss?(.allAndPause); return true
+            }
+        ])
         apply(content)
     }
 
@@ -209,6 +230,7 @@ final class ResponseCardView: NSView {
         headerLeft.isHidden = !expanded
         headerRight.isHidden = !expanded
         body.isHidden = !expanded
+        dismissButton.isHidden = !expanded
         glass?.hover = expanded ? .inside : .outside
     }
 
@@ -229,6 +251,8 @@ final class ResponseCardView: NSView {
         iconLayer.frame = CGRect(x: Self.padLeft, y: Self.padTop, width: Self.iconSize, height: Self.iconSize)
         glyphLayer.frame = CGRect(x: (Self.iconSize - 15) / 2, y: (Self.iconSize - 15) / 2, width: 15, height: 15)
         CATransaction.commit()
+
+        dismissButton.frame = NSRect(x: 7, y: 7, width: CardDismissButton.size, height: CardDismissButton.size)
 
         abbrLabel.frame = NSRect(x: Self.padLeft - 10, y: Self.padTop + Self.iconSize + Self.leadGap - 1,
                                  width: Self.iconSize + 20, height: Self.abbrLineHeight + 2)
@@ -260,7 +284,9 @@ final class ResponseCardView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let superview else { return nil }
         let local = convert(point, from: superview)
-        return containsCardPoint(local) ? self : nil
+        guard containsCardPoint(local) else { return nil }
+        if !dismissButton.isHidden, dismissButton.frame.insetBy(dx: -3, dy: -3).contains(local) { return dismissButton }
+        return self
     }
 
     /// Inside the rounded card shape (point in this view's coordinates).
@@ -333,6 +359,147 @@ final class ResponseCardView: NSView {
                                                              .paragraphStyle: style])
     }
 
+}
+
+/// The card's round × button. A click clears the card; holding it for half a second opens a menu with
+/// "Clear This One", "Clear All" and "Clear All and Pause for 5 Minutes".
+@MainActor
+private final class CardDismissButton: NSView {
+    static let size: CGFloat = 18
+    private static let holdDelay: TimeInterval = 0.5
+
+    static func title(_ dismissal: CardDismissal) -> String {
+        switch dismissal {
+        case .thisOne: return "Clear This One"
+        case .all: return "Clear All"
+        case .allAndPause: return "Clear All and Pause for 5 Minutes"
+        }
+    }
+
+    private enum Press { case idle, pressed, menuShown }
+
+    var onDismiss: ((CardDismissal) -> Void)?
+
+    private let disc = CALayer()
+    private let glyph = CAShapeLayer()
+    private var press = Press.idle { didSet { updateLook() } }
+    private var holdTimer: Timer?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        disc.borderWidth = 1
+        disc.borderColor = NSColor(white: 1, alpha: 0.28).cgColor
+        disc.shadowColor = NSColor.black.cgColor
+        disc.shadowOpacity = 0.35
+        disc.shadowRadius = 2
+        disc.shadowOffset = CGSize(width: 0, height: 1)
+        layer?.addSublayer(disc)
+        glyph.strokeColor = NSColor(white: 1, alpha: 0.92).cgColor
+        glyph.fillColor = nil
+        glyph.lineWidth = 1.6
+        glyph.lineCap = .round
+        disc.addSublayer(glyph)
+        updateLook()
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Clear this response card")
+        setAccessibilityHelp("Press and hold for more options.")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        disc.frame = bounds
+        disc.cornerRadius = bounds.width / 2
+        glyph.frame = disc.bounds
+        let inset = bounds.width * 0.34
+        let r = bounds.insetBy(dx: inset, dy: inset)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: r.minX, y: r.minY))
+        path.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        path.move(to: CGPoint(x: r.maxX, y: r.minY))
+        path.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+        glyph.path = path
+        CATransaction.commit()
+    }
+
+    private func updateLook() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let alpha: CGFloat
+        switch press {
+        case .idle: alpha = 0.55
+        case .pressed, .menuShown: alpha = 0.8
+        }
+        disc.backgroundColor = NSColor(srgbRed: 20 / 255, green: 24 / 255, blue: 31 / 255, alpha: alpha).cgColor
+        CATransaction.commit()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        press = .pressed
+        holdTimer?.invalidate()
+        let timer = Timer(timeInterval: Self.holdDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showMenu() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        holdTimer = timer
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        holdTimer?.invalidate()
+        holdTimer = nil
+        let wasPressed = press == .pressed
+        press = .idle
+        guard wasPressed, bounds.insetBy(dx: -3, dy: -3).contains(convert(event.locationInWindow, from: nil)) else { return }
+        onDismiss?(.thisOne)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onDismiss?(.thisOne)
+        return true
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        showMenu()
+        return true
+    }
+
+    private func showMenu() {
+        holdTimer = nil
+        guard press != .menuShown else { return }
+        press = .menuShown
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for dismissal in [CardDismissal.thisOne, .all, .allAndPause] {
+            let item = NSMenuItem(title: Self.title(dismissal), action: #selector(pick(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = DismissalBox(dismissal)
+            menu.addItem(item)
+        }
+        // Tracks the still-held mouse: releasing over an item picks it.
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + 4), in: self)
+        press = .idle
+    }
+
+    @objc private func pick(_ sender: NSMenuItem) {
+        guard let box = sender.representedObject as? DismissalBox else { return }
+        onDismiss?(box.dismissal)
+    }
+
+    private final class DismissalBox: NSObject {
+        let dismissal: CardDismissal
+        init(_ dismissal: CardDismissal) { self.dismissal = dismissal }
+    }
 }
 
 private final class FlippedView: NSView {

@@ -59,6 +59,8 @@ final class ResponseStackController {
     private static let reflowDuration: TimeInterval = 0.45
     private static let fadeDuration: TimeInterval = 0.3
     private static let ageRefreshInterval: TimeInterval = 20
+    /// "Clear All and Pause": how long new responses arrive without a card.
+    static let pauseDuration: TimeInterval = 5 * 60
     private static let slideTiming = CAMediaTimingFunction(controlPoints: 0.22, 0.9, 0.26, 1)
     private static let reflowTiming = CAMediaTimingFunction(controlPoints: 0.3, 0.8, 0.3, 1)
 
@@ -106,6 +108,12 @@ final class ResponseStackController {
     private var textCache: [UUID: TextCache] = [:]
     private var focusedID: UUID?
     private var hoveredID: UUID?
+    /// Items cleared with the × button. They stay in the store; a card comes back only after the item is played
+    /// again (e.g. opened from the queue window and paused partway).
+    private var dismissed: Set<UUID> = []
+    /// Set by "Clear All and Pause": responses that arrive before this get no card, even after it passes.
+    private(set) var pausedUntil: Date?
+    private var pauseTimer: Timer?
     private var syncScheduled = false
 
     private var storeToken: ObservationToken?
@@ -136,10 +144,15 @@ final class ResponseStackController {
             switch change {
             case .inserted(let id):
                 if let item = self.store.item(id) { self.recordTurn(for: item) }
-                self.arrivals.insert(id)
+                if self.pausedUntil != nil {
+                    self.dismissed.insert(id)
+                } else {
+                    self.arrivals.insert(id)
+                }
             case .removed(let id):
                 self.turns[id] = nil
                 self.textCache[id] = nil
+                self.dismissed.remove(id)
             case .updated:
                 break
             }
@@ -187,6 +200,8 @@ final class ResponseStackController {
         ageTimer = nil
         expiryTimer?.invalidate()
         expiryTimer = nil
+        pauseTimer?.invalidate()
+        pauseTimer = nil
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
         globalMouseMonitor = nil
@@ -242,6 +257,11 @@ final class ResponseStackController {
             focus(order[next])
         case .open:
             open(id)
+        case .dismiss:
+            // Keep keyboard focus in the stack: move it to the card that takes this one's place.
+            let index = order.firstIndex(of: id)
+            dismiss(.thisOne, from: id)
+            if let index, !order.isEmpty { focus(order[min(index, order.count - 1)]) }
         case .resign:
             resignFocus()
         }
@@ -283,6 +303,40 @@ final class ResponseStackController {
         sync()
     }
 
+    // MARK: Dismissing
+
+    private func dismiss(_ dismissal: CardDismissal, from id: UUID) {
+        switch dismissal {
+        case .thisOne:
+            dismissed.insert(id)
+        case .all:
+            dismissed.formUnion(store.items.map(\.id))
+        case .allAndPause:
+            dismissed.formUnion(store.items.map(\.id))
+            pause(for: Self.pauseDuration)
+        }
+        if hoveredID == id { hoveredID = nil }
+        sync()
+    }
+
+    private func pause(for duration: TimeInterval) {
+        pauseTimer?.invalidate()
+        let until = Date().addingTimeInterval(duration)
+        pausedUntil = until
+        let timer = Timer(fire: until, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.resumeCards() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pauseTimer = timer
+    }
+
+    /// Ends a "Clear All and Pause" early (menu bar) or on time. Responses that arrived meanwhile stay cleared.
+    func resumeCards() {
+        pauseTimer?.invalidate()
+        pauseTimer = nil
+        pausedUntil = nil
+    }
+
     // MARK: Sync with the store
 
     private func recordTurn(for item: QueueItem) {
@@ -305,12 +359,14 @@ final class ResponseStackController {
 
     private func waitingItems() -> [(item: QueueItem, turn: Turn)] {
         let current = playback.currentItemID
+        // Playing an item again undoes its dismissal, so pausing it partway can bring its card back.
+        if let current { dismissed.remove(current) }
         let now = Date()
         let lifetime = linger.lifetime ?? .infinity
         let recent = store.items.enumerated()
             .filter { pair in
                 let item = pair.element
-                guard item.id != current, clock.elapsed(since: item.createdAt, now: now) < lifetime else { return false }
+                guard item.id != current, !dismissed.contains(item.id), clock.elapsed(since: item.createdAt, now: now) < lifetime else { return false }
                 switch item.playState {
                 case .unplayed, .paused: return true
                 case .playing, .played: return false
@@ -394,6 +450,7 @@ final class ResponseStackController {
         let panel = ResponseCardPanel(itemID: item.id, content: content, cardWidth: width, settingsStore: settingsStore)
         let id = item.id
         panel.cardView.onPress = { [weak self] in self?.open(id) }
+        panel.cardView.onDismiss = { [weak self] dismissal in self?.dismiss(dismissal, from: id) }
         panel.onKeyCommand = { [weak self] command in self?.handleKey(command, from: id) }
         panel.onResignKey = { [weak self] in self?.panelResignedKey(id) }
         panel.ignoresMouseEvents = true
