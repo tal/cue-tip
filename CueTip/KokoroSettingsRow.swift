@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Kokoro model's download state and controls, in the Playback pane of Settings.
+/// The Kokoro model's download state and controls, in the Speech pane of Settings.
 struct KokoroSettingsRow: View {
     @ObservedObject var store: KokoroModelStore
 
@@ -30,8 +30,8 @@ struct KokoroSettingsRow: View {
     private var detail: String {
         switch store.state {
         case .unsupported(let reason), .failed(let reason): return reason
-        case .notDownloaded, .downloading: return "Speaks on this Mac without a key. \(KokoroModelStore.downloadSize) download."
-        case .ready: return "Speaks on this Mac, without a key or a connection."
+        case .notDownloaded, .downloading: return "One download of \(KokoroModelStore.downloadSize), for all voices."
+        case .ready: return "All voices are on this Mac."
         }
     }
 }

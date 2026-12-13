@@ -21,7 +21,7 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 | Rewrite modes | Per item: **Full** (translate the format, keep all content) or **Summary**. The user switches between them. |
 | Rewrite failure, or still running at Play | Play a rules-based markdown strip of the original and mark the item |
 | Speech model | Picker above the voice picker: Inworld (default), Inworld Flash (added 2026-12-12), Cartesia, ElevenLabs, Kokoro (on device), Siri (macOS's own Siri voices, through a private API kept in the helper), System Voice (the standard macOS voices; `.apple` in code). The System Voice takes over, with a notice, when the selected model cannot speak. Added 2026-12-11. |
-| API keys | Inworld, Cartesia, ElevenLabs and Anthropic keys are entered in Settings and saved in `UserDefaults`. Environment variables and `.env` files work as fallbacks. |
+| API keys | Inworld, Cartesia, ElevenLabs and Anthropic keys are entered in Settings (each speech key with its model) and saved in `UserDefaults`. Environment variables and `.env` files work as fallbacks. |
 | Persistence | In memory only. The queue clears on quit. |
 | Auto-play | None by default. Everything waits in the queue. An opt-in **Auto-Advance** setting (off by default) opens the next waiting response when one finishes naturally. A new arrival never auto-opens when idle. |
 | Enqueue signal | A short, subtle sound. No notification and no badge. |

@@ -27,23 +27,45 @@ enum SpeechModel: String, CaseIterable, Sendable {
         }
     }
 
-    /// The name with where it runs, for menus and Settings.
-    var menuTitle: String {
-        switch self {
-        case .inworld, .inworldFlash, .cartesia, .elevenLabs: return displayName
-        case .kokoro, .siri: return "\(displayName) (On This Mac)"
-        case .apple: return "\(displayName) (Built In)"
+    /// Where speech is made.
+    enum Location: CaseIterable {
+        case thisMac, cloud
+
+        var title: String {
+            switch self {
+            case .thisMac: return "On This Mac"
+            case .cloud: return "Cloud"
+            }
         }
     }
 
-    /// What choosing the model means in practice, for Settings.
+    var location: Location {
+        switch self {
+        case .inworld, .inworldFlash, .cartesia, .elevenLabs: return .cloud
+        case .kokoro, .siri, .apple: return .thisMac
+        }
+    }
+
+    /// The key the model's service needs.
+    var apiKey: APIKey? {
+        switch self {
+        case .inworld, .inworldFlash: return .inworld
+        case .cartesia: return .cartesia
+        case .elevenLabs: return .elevenLabs
+        case .kokoro, .siri, .apple: return nil
+        }
+    }
+
+    /// What sets the model apart, for Settings.
     var summary: String {
         switch self {
-        case .inworld, .cartesia, .elevenLabs: return "Cloud voices. Needs an API key and a connection."
-        case .inworldFlash: return "Faster and cheaper than Inworld, with the same key. Doesn’t follow delivery cues."
-        case .kokoro: return "Open-source voices. One download, then works offline."
-        case .siri: return "The voices Siri uses. More lifelike than the System Voice, but each is a large download."
-        case .apple: return "The standard macOS voices, such as Samantha. Plainer, but nothing to set up."
+        case .inworld: return "Expressive voices that follow delivery cues."
+        case .inworldFlash: return "Faster and cheaper. Doesn’t follow delivery cues."
+        case .cartesia: return "Low-latency Sonic voices."
+        case .elevenLabs: return "The voices in your ElevenLabs account."
+        case .kokoro: return "Open-source voices. English only."
+        case .siri: return "The voices Siri uses. More lifelike than the System Voice."
+        case .apple: return "The standard macOS voices, such as Samantha."
         }
     }
 

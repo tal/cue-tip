@@ -1,54 +1,16 @@
 import AppKit
 import SwiftUI
 
-enum APIKey: String, CaseIterable {
-    case inworld = "INWORLD_API_KEY"
-    case cartesia = "CARTESIA_API_KEY"
-    case elevenLabs = "ELEVENLABS_API_KEY"
-    case anthropic = "ANTHROPIC_API_KEY"
-
-    var provider: String {
-        switch self {
-        case .inworld: return "Inworld"
-        case .cartesia: return "Cartesia"
-        case .elevenLabs: return "ElevenLabs"
-        case .anthropic: return "Anthropic"
-        }
-    }
-
-    var purpose: String {
-        switch self {
-        case .inworld, .cartesia, .elevenLabs: return "Text-to-speech"
-        case .anthropic: return "Speakable rewrites"
-        }
-    }
-
-    var label: String { "\(provider) API key" }
-
-    private var defaultsKey: String { "apiKeys.\(rawValue)" }
-
-    var savedValue: String? { UserDefaults.standard.string(forKey: defaultsKey) }
-
-    func save(_ value: String) {
-        let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if key.isEmpty {
-            UserDefaults.standard.removeObject(forKey: defaultsKey)
-        } else {
-            UserDefaults.standard.set(key, forKey: defaultsKey)
-        }
-    }
-}
-
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let paneDefaultsKey = "settings.selectedPane"
     private static let contentWidth: CGFloat = 520
     private static let standardHeight: CGFloat = 244
-    private static let apiKeysHeight: CGFloat = 350
-    private static let playbackHeight: CGFloat = 536
+    private static let speechHeight: CGFloat = 770
+    private static let playbackHeight: CGFloat = 424
     private static let bindingsHeight: CGFloat = 454
     private let panes = SettingsTabViewController()
-    private let apiKeys = NSHostingController(rootView: AnyView(APIKeysSettingsView().id(UUID())))
+    private let keys = APIKeySettings()
     private let hotkeys: HotkeyManager
     private var paneHeights: [ObjectIdentifier: CGFloat] = [:]
 
@@ -68,9 +30,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         panes.tabStyle = .toolbar
         panes.canPropagateSelectedChildViewControllerTitle = false
-        addPane(apiKeys, title: "API Keys", icon: "key.horizontal", height: Self.apiKeysHeight)
-        addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback, showGlassTuning: showGlassTuning)),
-                title: "Playback", icon: "waveform", height: Self.playbackHeight)
+        addPane(NSHostingController(rootView: SpeechSettingsView(playback: playback, keys: keys)),
+                title: "Speech", icon: "waveform", height: Self.speechHeight)
+        addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback, keys: keys, showGlassTuning: showGlassTuning)),
+                title: "Playback", icon: "play.circle", height: Self.playbackHeight)
         let keyBindings = NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys))
         addPane(keyBindings, title: "Key Bindings", icon: "keyboard", height: Self.bindingsHeight)
         window.recordKey = { [weak hotkeys] event in hotkeys?.record(event) ?? false }
@@ -78,6 +41,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             hotkeys.cancelRecording()
             updateWindow(for: item)
+            clearFocus()
         }
 
         let toolbar = NSToolbar(identifier: "CueTip.Settings")
@@ -100,11 +64,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
 
     override func showWindow(_ sender: Any?) {
-        if window?.isVisible == false {
-            apiKeys.rootView = AnyView(APIKeysSettingsView().id(UUID()))
-        }
+        if window?.isVisible == false { keys.reload() }
         super.showWindow(sender)
         window?.bringToFront()
+        clearFocus()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -116,13 +79,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hotkeys.cancelRecording()
     }
 
+    /// macOS focuses the first control when a pane appears. In the list of models, that ring would look like a selection.
+    private func clearFocus() {
+        DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(nil) }
+    }
+
     private func updateWindow(for item: NSTabViewItem?) {
         guard let window else { return }
         window.title = item?.label ?? "cue-tip Settings"
         let height = item?.viewController.flatMap { paneHeights[ObjectIdentifier($0)] } ?? Self.standardHeight
         let size = NSSize(width: Self.contentWidth, height: height)
-        let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
-        let origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        var bottom = window.frame.maxY - frame.height
+        if let screen = (window.screen ?? NSScreen.main)?.visibleFrame {
+            // A pane taller than the screen scrolls. Move the window up rather than let its end fall off the bottom.
+            frame.size.height = min(frame.height, screen.height)
+            bottom = min(max(window.frame.maxY - frame.height, screen.minY), screen.maxY - frame.height)
+        }
+        let origin = NSPoint(x: window.frame.minX, y: bottom)
         window.setFrame(NSRect(origin: origin, size: frame.size), display: window.isVisible)
     }
 
@@ -217,109 +191,24 @@ private struct KeyBindingsSettingsView: View {
     }
 }
 
-private struct APIKeysSettingsView: View {
-    private enum SaveState { case idle, saved }
-
-    @State private var keys = Self.savedKeys()
-    @State private var saveState: SaveState = .idle
-
-    var body: some View {
-        Form {
-            Section {
-                ForEach(APIKey.allCases, id: \.self) { key in
-                    LabeledContent {
-                        SecureField("Enter API key", text: Binding(get: { keys[key] ?? "" }, set: { keys[key] = $0 }))
-                            .labelsHidden()
-                            .frame(width: 240)
-                            .accessibilityLabel(key.label)
-                    } label: {
-                        Text(key.provider)
-                        Text(key.purpose)
-                    }
-                }
-            } footer: {
-                Text("Saved keys apply to new requests. Clear a field and save to remove its key.")
-            }
-
-            HStack {
-                Spacer()
-                if saveState == .saved {
-                    Text("Saved").foregroundStyle(.secondary)
-                }
-                Button("Save API Keys") {
-                    for key in APIKey.allCases { key.save(keys[key] ?? "") }
-                    keys = Self.savedKeys()
-                    saveState = .saved
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!hasChanges)
-            }
-        }
-        .formStyle(.grouped)
-        .textFieldStyle(.roundedBorder)
-        .onChange(of: hasChanges) { _, changed in
-            if changed { saveState = .idle }
-        }
-    }
-
-    private var hasChanges: Bool { keys != Self.savedKeys() }
-
-    private static func savedKeys() -> [APIKey: String] {
-        Dictionary(uniqueKeysWithValues: APIKey.allCases.map { ($0, $0.savedValue ?? "") })
-    }
-}
-
-/// The selected voice and the voices of its model, kept current for SwiftUI.
-@MainActor
-private final class SpeechSelection: ObservableObject {
-    @Published private(set) var voice: SpeechVoice
-    @Published private(set) var voices: [SpeechVoice]
-    private var token: ObservationToken?
-
-    init(_ playback: PlaybackController) {
-        voice = playback.voice
-        voices = playback.voice.model.engine.voices
-        token = playback.addObserver { [weak self] event in
-            guard case .voiceChanged(let voice) = event else { return }
-            self?.voice = voice
-            self?.voices = voice.model.engine.voices
-        }
+extension Text {
+    /// The style of the text under a section.
+    func settingsFooter() -> some View {
+        font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct PlaybackSettingsView: View {
     let playback: PlaybackController
+    @ObservedObject var keys: APIKeySettings
     let showGlassTuning: () -> Void
 
-    @StateObject private var selection: SpeechSelection
     @AppStorage(PlaybackController.rateDefaultsKey) private var rate = 1.0
     @AppStorage(AutoAdvance.defaultsKey) private var autoAdvance = AutoAdvance.defaultValue
     @AppStorage(CardLinger.defaultsKey) private var linger = CardLinger.defaultValue
 
-    init(playback: PlaybackController, showGlassTuning: @escaping () -> Void) {
-        self.playback = playback
-        self.showGlassTuning = showGlassTuning
-        _selection = StateObject(wrappedValue: SpeechSelection(playback))
-    }
-
     var body: some View {
         Form {
-            Section {
-                Picker(selection: Binding(get: { selection.voice.model }, set: { playback.selectModel($0, .silent) })) {
-                    ForEach(SpeechModel.allCases, id: \.self) { model in
-                        Text(model.menuTitle).tag(model)
-                    }
-                } label: {
-                    Text("Speech Model")
-                    Text(selection.voice.model.summary)
-                    if selection.voice.model != .fallback {
-                        Text("The \(SpeechModel.fallback.displayName) takes over if this one can’t speak.")
-                    }
-                }
-                voicePicker
-                KokoroSettingsRow(store: .shared)
-                SiriSettingsRow(siri: .shared)
-            }
             Section {
                 Picker("Speed", selection: Binding(get: { rate }, set: { playback.rate = Float($0) })) {
                     ForEach(Array(stride(from: PlaybackController.minRate,
@@ -332,6 +221,14 @@ private struct PlaybackSettingsView: View {
                     Text("Auto-Advance to Next Response")
                     Text("Open the next waiting response when playback finishes.")
                 }
+            }
+            Section {
+                APIKeyRow(key: .anthropic, missingText: "Needed for rewrites.", keys: keys)
+            } header: {
+                Text("Speakable Rewrites")
+            } footer: {
+                Text("Claude rewrites responses to sound natural aloud. Without a key, the original is read with its formatting removed.")
+                    .settingsFooter()
             }
             Section {
                 Picker(selection: $linger) {
@@ -353,31 +250,5 @@ private struct PlaybackSettingsView: View {
             }
         }
         .formStyle(.grouped)
-    }
-
-    /// A `Picker` cannot hold a submenu, so a model that needs one gets a menu of checkmarked items.
-    @ViewBuilder private var voicePicker: some View {
-        let others = selection.voices.filter { $0.placement == .submenu }
-        if others.isEmpty {
-            Picker("Voice", selection: Binding(get: { selection.voice }, set: { playback.selectVoice($0, .silent) })) {
-                ForEach(selection.voices, id: \.self) { voice in
-                    Text(voice.displayName).tag(voice)
-                }
-            }
-        } else {
-            LabeledContent("Voice") {
-                Menu(selection.voice.displayName) {
-                    ForEach(selection.voices.filter { $0.placement == .top }, id: \.self, content: voiceItem)
-                    Divider()
-                    Menu("Other Voices") { ForEach(others, id: \.self, content: voiceItem) }
-                }
-                .fixedSize()
-            }
-        }
-    }
-
-    private func voiceItem(_ voice: SpeechVoice) -> some View {
-        Toggle(voice.displayName, isOn: Binding(get: { selection.voice == voice },
-                                                set: { _ in playback.selectVoice(voice, .silent) }))
     }
 }

@@ -73,32 +73,11 @@ func fail(_ status: Int, _ message: String? = nil) -> Never {
     exit(1)
 }
 
-private func unquoted(_ value: String) -> String {
-    var v = value.trimmingCharacters(in: .whitespaces)
-    if v.count >= 2, let f = v.first, let l = v.last, f == l, f == "\"" || f == "'" {
-        v = String(v.dropFirst().dropLast())
-    }
-    return v.trimmingCharacters(in: .whitespacesAndNewlines)
-}
-
 func credential(named name: String, supplied: String?) -> String? {
     if let key = supplied?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
         return key
     }
-    if let key = ProcessInfo.processInfo.environment[name]?.trimmingCharacters(in: .whitespacesAndNewlines),
-       !key.isEmpty {
-        return key
-    }
-    for path in CommandLine.arguments.dropFirst() {
-        guard let contents = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
-        for line in contents.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: "=", maxSplits: 1)
-            guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == name else { continue }
-            let key = unquoted(String(parts[1]))
-            if !key.isEmpty { return key }
-        }
-    }
-    return nil
+    return Credentials.external(named: name, files: Array(CommandLine.arguments.dropFirst()))
 }
 
 // MARK: - Shared streaming pieces

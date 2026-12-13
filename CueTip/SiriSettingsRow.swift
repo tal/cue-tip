@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Siri voices that can be downloaded, with their sizes, in the Playback pane of Settings.
+/// The Siri voices that can be downloaded, with their sizes, in the Speech pane of Settings.
 struct SiriSettingsRow: View {
     @ObservedObject var siri: SiriSpeech
 
@@ -52,7 +52,6 @@ struct SiriSettingsRow: View {
             let kinds = [("Natural", names.natural), ("Other", names.other)].filter { !$0.1.isEmpty }
             guard !kinds.isEmpty else { return "None on this Mac yet." }
             return kinds.map { "\($0.0): \($0.1.formatted(.list(type: .and)))." }.joined(separator: " ")
-                + " Select the Siri model above to use them."
         }
     }
 }

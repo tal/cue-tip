@@ -91,6 +91,14 @@ struct HelperLine: Decodable {
 }
 
 enum SpeechHelper {
+    /// The `.env` files that can hold API keys, in the order they are searched.
+    static var configFiles: [String] {
+        let development = ProcessInfo.processInfo.environment["CUETIP_BACKEND_ENV_FILE"]
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("CueTip/.env").path
+        return [development, support].compactMap { $0 }
+    }
+
     /// Speaks through the helper. `audio` wraps each line's bytes in the format that the op delivers.
     @MainActor
     static func speak(
@@ -109,12 +117,7 @@ enum SpeechHelper {
     static func run(_ request: HelperRequest, onLine: (HelperLine) throws -> Void) async throws {
         let process = Process()
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/CueTipSpeechService")
-        if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            process.arguments = [support.appendingPathComponent("CueTip/.env").path]
-        }
-        if let developmentConfig = ProcessInfo.processInfo.environment["CUETIP_BACKEND_ENV_FILE"] {
-            process.arguments = [developmentConfig] + (process.arguments ?? [])
-        }
+        process.arguments = configFiles
 
         let input = Pipe()
         let output = Pipe()

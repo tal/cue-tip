@@ -4,7 +4,10 @@ import Foundation
 ///
 /// A preview that fails reports why instead of falling back: the Apple voice introducing itself as another one would mislead.
 @MainActor
-final class VoicePreview {
+final class VoicePreview: ObservableObject {
+    enum State: Equatable { case idle, loading, playing, failed(message: String) }
+
+    @Published private(set) var state = State.idle
     private var player: SpeechPlayer?
     private var task: Task<Void, Never>?
     private var generation = 0
@@ -17,7 +20,7 @@ final class VoicePreview {
         do {
             newPlayer = try SpeechPlayer()
         } catch {
-            onFailure?(error)
+            fail(error)
             return
         }
         newPlayer.rate = rate
@@ -30,24 +33,26 @@ final class VoicePreview {
         newPlayer.onFailure = { [weak self] error in
             MainActor.assumeIsolated {
                 guard let self, token == self.generation else { return }
-                self.stop()
-                self.onFailure?(error)
+                self.fail(error)
             }
         }
         player = newPlayer
+        state = .loading
         task = Task { @MainActor [weak self] in
             do {
                 try await voice.model.engine.stream(voice.previewText, voice: voice) { [weak self] event in
                     guard let self, token == self.generation else { throw CancellationError() }
-                    if case .audio(let audio) = event { try newPlayer.append(audio) }
+                    if case .audio(let audio) = event {
+                        try newPlayer.append(audio)
+                        if self.state != .playing { self.state = .playing }
+                    }
                 }
                 guard let self, token == self.generation else { return }
                 try newPlayer.endRequest()
                 try newPlayer.finish()
             } catch {
                 guard let self, token == self.generation else { return }
-                self.stop()
-                self.onFailure?(error)
+                self.fail(error)
             }
         }
     }
@@ -58,5 +63,12 @@ final class VoicePreview {
         task = nil
         player?.stop()
         player = nil
+        if state != .idle { state = .idle }
+    }
+
+    private func fail(_ error: Error) {
+        stop()
+        state = .failed(message: error.localizedDescription)
+        onFailure?(error)
     }
 }

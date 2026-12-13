@@ -118,7 +118,7 @@ final class PlaybackController {
     }
 
     private var storedVoice = SpeechModel.saved().savedVoice
-    private let voicePreview = VoicePreview()
+    let voicePreview = VoicePreview()
     /// The voice, and with it the model, for the next item played. An item already playing keeps the voice it started with.
     var voice: SpeechVoice { storedVoice }
 
@@ -147,10 +147,21 @@ final class PlaybackController {
             if currentItemID == nil { fallback = nil }
             emit(.voiceChanged(newVoice))
         }
-        guard choice == .preview else { return }
+        guard choice == .preview else {
+            voicePreview.stop()  // It would go on in the voice that was just replaced.
+            return
+        }
         switch status {
         case .idle, .failed: voicePreview.play(newVoice, rate: storedRate)
         case .loading, .playing, .paused: break
+        }
+    }
+
+    /// Speaks a sample of the selected voice. Does nothing while an item is being read; starting one ends the sample.
+    func playVoiceSample() {
+        switch status {
+        case .idle, .failed, .paused: voicePreview.play(storedVoice, rate: storedRate)
+        case .loading, .playing: break
         }
     }
 
