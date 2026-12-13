@@ -35,7 +35,7 @@ Reading-text controls on the same panel:
 |---|---|---|
 | Text size (pt) | 14–30 (17) | Avenir Next size, with the font’s natural line height |
 | Upcoming opacity | 0.4–1 (0.74) | White opacity of words not yet spoken |
-| Glow strength | 0–2 (1) | Warm glow behind the current word (only while playing) |
+| Glow strength | 0–2 (1) | Glow behind the current word, in the highlight color (only while playing) |
 | Wiper arc (pt) | 0–32 (16) | Curve of the line wiper's leading edge |
 | Line wiper | On / Off (On) | Off clears each word at once, with no moving ridge (as under Reduce Motion) |
 
@@ -73,7 +73,7 @@ To remove a saved key, clear its field and click **Remove**. For an empty field,
 
 Each queued response gets a glass card that slides in already tucked at the right edge of the reading pane's screen. Hover or focus a card to widen it and preview as many lines as fit at its fixed height. Click the card to open the full response in the reading pane.
 
-- The stack shows up to six cards, with up to three of the newest waiting turns per project. Cards fade out 45 seconds after their responses arrive by default. Change this in **Settings → Playback → Keep Response Cards On Screen** (15 seconds to 15 minutes, or until opened). Changes apply immediately, including to cards already showing. The responses stay in the queue.
+- The stack shows up to six cards, with up to three of the newest waiting turns per project. Cards fade out 45 seconds after their responses arrive by default. Change this in **Settings → Playback → Keep Response Cards On Screen** (15 seconds to 15 minutes, or until opened). Changes apply immediately, including to cards already showing. The countdown pauses while the Mac is locked or asleep. The responses stay in the queue.
 - The outer band uses the project colour. The inner band cycles through pink, blue and green for successive turns within each project. The expanded card also shows the project name, thread label and reading time.
 - Clicking a card loads that response into the reading pane and plays it. A finished item's card leaves the stack; the item stays in the queue window.
 - Switching away from a response partway leaves it paused. Within the original on-screen time, an eligible card returns peeking with a grey glyph and "paused · m:ss left". Clicking resumes from that word. If the spoken text changed since (a rewrite landed or the mode changed), it restarts from the top.
@@ -98,9 +98,10 @@ Each queued response gets a glass card that slides in already tucked at the righ
 | Setting | What it does |
 |---|---|
 | Speech model | Inworld (default), Inworld Flash, Cartesia, ElevenLabs, Kokoro, Siri or System Voice, the last three on this Mac (remembered). Also on the floating bar. |
-| Voice | The selected model's voices, remembered per model. Inworld and Inworld Flash have Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia and Sarah. **Play** below the picker in Settings speaks a short sample. Also on the floating bar, where picking one speaks a short sample unless something is playing. |
+| Voice | The selected model's voices, remembered per model. Inworld and Inworld Flash have Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia and Sarah. **Play** below the picker in Settings speaks a short sample. Also on the floating bar, where the model and voice pickers are off while something is being read or paused, because a response keeps the voice it started with. There, picking one speaks a short sample unless something is playing. |
 | Speed | 0.75× to 2× in 0.25 steps (remembered). Also on the floating bar. |
 | Auto-Advance to Next Response | Off by default. Opens the next waiting response when one finishes naturally (remembered) |
+| Highlight Color | Color of the word being spoken and the glow behind it: Amber (default), Coral, Pink, Violet, Blue, Mint or a custom color (remembered). **Reset** in the glass tuning panel also resets it. |
 | Glass Tuning… | Opens the glass tuning panel |
 
 The main window lists items grouped by Claude session, with a detail pane, a Speakable/Original switch, a paste box with **Add**, and playback controls.
@@ -133,7 +134,7 @@ Siri and System Voice are both from Apple:
 ### Siri voices
 
 - Apple's newest voices are marked **Natural** in the voice pickers. Older ones are under **Other Voices**. If you have not picked a voice, cue-tip prefers a natural one in your language.
-- cue-tip speaks with the Siri voices that are already on the Mac. With the Siri model selected, **Settings → Speech → Siri Voices → Download** gets another one (about 200 to 340 MB). macOS does the download, shows no progress, and shares the voice with Siri. cue-tip never removes a voice.
+- cue-tip speaks with the Siri voices that are already on the Mac. With the Siri model selected, **Settings → Speech → Siri Voices → Download** gets another one (about 200 to 340 MB). macOS does the download and shares the voice with Siri; cue-tip shows its progress and speed. cue-tip never removes a voice.
 - This uses macOS's private speech service, which Apple can change in any update. All of it is in the bundled helper (`SpeechService/SiriService.swift`), which checks each class and method before using it. If anything is missing, or the service does not answer, the System Voice speaks instead. Private frameworks are not allowed in the Mac App Store.
 - Tested on macOS 27.0.1 only.
 - A voice marked **approximate highlighting** gives no word times, so cue-tip estimates them from the sound. The highlight is usually within a quarter of a second, but can be more than a second off.

@@ -286,6 +286,21 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         }
         skipButton.isEnabled = hasCurrent
         stopButton.isEnabled = hasCurrent
+        refreshPickerAvailability()
+    }
+
+    /// An item keeps the voice it started with, paused or not, so a pick would seem to do nothing until the next one.
+    private func refreshPickerAvailability() {
+        for popUp in [modelPopUp, voicePopUp] {
+            switch playback.status {
+            case .idle, .failed:
+                popUp.isEnabled = true
+                popUp.toolTip = nil
+            case .loading, .playing, .paused:
+                popUp.isEnabled = false
+                popUp.toolTip = "Stop reading to change the model or voice."
+            }
+        }
     }
 
     private func refreshRate() {

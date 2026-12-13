@@ -80,6 +80,8 @@ struct HelperLine: Decodable {
     let words: [Word]?
     let voices: [Voice]?
     let text: String?
+    /// Bytes of a voice download so far. Missing while they cannot be told.
+    let received: Int64?
     let status: Int?
     let message: String?
 

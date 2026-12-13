@@ -14,7 +14,7 @@ final class AppCoordinator {
     private var statusItem: StatusItemController?
     private var window: NSWindow?
     private lazy var settingsWindow = SettingsWindowController(
-        playback: playback, hotkeys: hotkeys, showGlassTuning: { [weak bar] in bar?.showGlassTuning() }
+        playback: playback, hotkeys: hotkeys, glass: bar.glassSettingsStore, showGlassTuning: { [weak bar] in bar?.showGlassTuning() }
     )
     private var storeToken: ObservationToken?
     private var finishObserver: NSObjectProtocol?

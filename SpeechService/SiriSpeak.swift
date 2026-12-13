@@ -201,11 +201,36 @@ func downloadSiriVoice(_ id: String) async throws {
             try send(OutEvent(status: 200))
             return
         }
-        // An empty event: writing it fails, and ends this process, once the app is gone.
-        try send(OutEvent())
-        try await Task.sleep(nanoseconds: 3_000_000_000)
+        for _ in 0..<3 {
+            // Sent even when empty: writing it fails, and ends this process, once the app is gone.
+            try send(OutEvent(received: SiriDownloadFolder.receivedBytes()))
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+        }
     }
     fail(SiriStatus.noReply, "download timed out")
+}
+
+/// macOS reports no progress for a voice, but unpacks it as it arrives into a folder that every process may read.
+enum SiriDownloadFolder {
+    private static let path = "/System/Library/AssetsV2/downloadDir"
+    private static let voicePrefix = "com_apple_MobileAsset_UAF_Siri_TextToSpeech."
+
+    /// Nil before the download starts, once macOS moves the voice into place, and when several voices are on their way,
+    /// as their folders do not say which is which.
+    static func receivedBytes() -> Int64? {
+        let folders = (try? FileManager.default.contentsOfDirectory(atPath: path))?.filter { $0.hasPrefix(voicePrefix) } ?? []
+        guard folders.count == 1, let folder = folders.first else { return nil }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileAllocatedSizeKey]
+        let files = FileManager.default.enumerator(at: URL(fileURLWithPath: path).appendingPathComponent(folder),
+                                                   includingPropertiesForKeys: Array(keys))
+        var bytes: Int64 = 0
+        while let file = files?.nextObject() as? URL {
+            // The allocated size grows while a file is being written; its length is set only at the end.
+            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            bytes += Int64(values.fileAllocatedSize ?? 0)
+        }
+        return bytes
+    }
 }
 
 func withdrawSiriVoice(_ id: String) async throws {

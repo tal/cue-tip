@@ -1,6 +1,7 @@
 import AppKit
 
-/// How long a waiting response's card stays on screen after the response arrives. Raw values are persisted.
+/// How long a waiting response's card stays on screen after the response arrives, not counting time while the Mac is
+/// locked or asleep. Raw values are persisted.
 enum CardLinger: String, CaseIterable {
     case seconds15 = "15s"
     case seconds30 = "30s"
@@ -113,6 +114,7 @@ final class ResponseStackController {
     private var screenObserver: NSObjectProtocol?
     private var defaultsObserver: NSObjectProtocol?
     private var linger = CardLinger.saved
+    private let clock = UnlockedClock()
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var ageTimer: Timer?
@@ -162,6 +164,7 @@ final class ResponseStackController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.lingerMayHaveChanged() }
         }
+        clock.onPresenceChange = { [weak self] in self?.sync() }
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
             MainActor.assumeIsolated { self?.pointerMoved() }
         }
@@ -179,6 +182,7 @@ final class ResponseStackController {
     }
 
     func shutdown() {
+        clock.shutdown()
         ageTimer?.invalidate()
         ageTimer = nil
         expiryTimer?.invalidate()
@@ -301,11 +305,12 @@ final class ResponseStackController {
 
     private func waitingItems() -> [(item: QueueItem, turn: Turn)] {
         let current = playback.currentItemID
-        let cutoff = linger.lifetime.map { Date().addingTimeInterval(-$0) } ?? .distantPast
+        let now = Date()
+        let lifetime = linger.lifetime ?? .infinity
         let recent = store.items.enumerated()
             .filter { pair in
                 let item = pair.element
-                guard item.id != current, item.createdAt > cutoff else { return false }
+                guard item.id != current, clock.elapsed(since: item.createdAt, now: now) < lifetime else { return false }
                 switch item.playState {
                 case .unplayed, .paused: return true
                 case .playing, .played: return false
@@ -331,8 +336,10 @@ final class ResponseStackController {
     private func scheduleExpiry(of oldest: QueueItem?) {
         expiryTimer?.invalidate()
         expiryTimer = nil
-        guard let oldest, let lifetime = linger.lifetime else { return }
-        let deadline = oldest.createdAt.addingTimeInterval(lifetime)
+        // While the user is away nothing expires; coming back syncs and schedules this again.
+        guard let oldest, let lifetime = linger.lifetime, clock.presence == .here else { return }
+        let now = Date()
+        let deadline = now.addingTimeInterval(lifetime - clock.elapsed(since: oldest.createdAt, now: now))
         let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.sync() }
         }

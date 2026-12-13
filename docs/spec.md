@@ -128,7 +128,7 @@ struct QueueItem {
 
 ### 6a. Response cards
 
-- Glass cards stack at the right edge of the reading pane's screen. The stack shows up to six cards, with up to three of the newest waiting turns per project. A card fades out a set time after its response arrives (45 seconds by default; 15 seconds to 15 minutes, or until opened, in Settings → Playback). The response stays in the queue.
+- Glass cards stack at the right edge of the reading pane's screen. The stack shows up to six cards, with up to three of the newest waiting turns per project. A card fades out a set time after its response arrives (45 seconds by default; 15 seconds to 15 minutes, or until opened, in Settings → Playback). The countdown pauses while the Mac is locked or asleep. The response stays in the queue.
 - The outer band is coloured by project. The inner band cycles through three colours for successive turns in that project.
 - Cards enter tucked and stay 94pt tall. Hover or keyboard focus widens the card to show as many lines of the original response as fit. The glass panel controls peek width (68pt) and expanded card width (340pt).
 - Clicking a card loads the response into the pane as before. A finished item's card leaves; the item stays in the store and the queue window.

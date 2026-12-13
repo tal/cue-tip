@@ -215,11 +215,11 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     }
 
     // ---- 7. Reading features (off unless the reading pane supplies a word / line) ----
-    // current word: warm bokeh behind it, like a traffic light through the glass
+    // current word: bokeh in the highlight colour behind it, like a traffic light through the glass
     if (u.wordMode == GLASS_FEATURE_ON) {
         float sw = sdRB(q - (u.wordRect.xy + u.wordRect.zw * 0.5), u.wordRect.zw * 0.5 + float2(4.0, 0.0), 9.0);
-        C += (float3(1.0, 0.58, 0.20) * exp(-max(sw, 0.0) / 16.0) * 0.26
-            + float3(1.0, 0.66, 0.30) * ss(2.0, -6.0, sw) * 0.06) * u.glowStrength;
+        C += (u.glowColor.rgb * exp(-max(sw, 0.0) / 16.0) * 0.26
+            + mix(u.glowColor.rgb, float3(1.0), 0.15) * ss(2.0, -6.0, sw) * 0.06) * u.glowStrength;
     }
     // wiper blade edge: a bright ridge of pushed water along the slanted squeegee line
     if (u.wiperMode == GLASS_FEATURE_ON) {

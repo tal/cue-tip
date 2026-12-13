@@ -7,14 +7,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let contentWidth: CGFloat = 520
     private static let standardHeight: CGFloat = 244
     private static let speechHeight: CGFloat = 770
-    private static let playbackHeight: CGFloat = 424
+    private static let playbackHeight: CGFloat = 480
     private static let bindingsHeight: CGFloat = 454
     private let panes = SettingsTabViewController()
     private let keys = APIKeySettings()
     private let hotkeys: HotkeyManager
     private var paneHeights: [ObjectIdentifier: CGFloat] = [:]
 
-    init(playback: PlaybackController, hotkeys: HotkeyManager, showGlassTuning: @escaping () -> Void) {
+    init(playback: PlaybackController, hotkeys: HotkeyManager, glass: GlassSettingsStore, showGlassTuning: @escaping () -> Void) {
         self.hotkeys = hotkeys
         let contentSize = NSSize(width: Self.contentWidth, height: Self.standardHeight)
         let window = SettingsWindow(
@@ -32,7 +32,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         panes.canPropagateSelectedChildViewControllerTitle = false
         addPane(NSHostingController(rootView: SpeechSettingsView(playback: playback, keys: keys)),
                 title: "Speech", icon: "waveform", height: Self.speechHeight)
-        addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback, keys: keys, showGlassTuning: showGlassTuning)),
+        addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback, keys: keys, glass: glass, showGlassTuning: showGlassTuning)),
                 title: "Playback", icon: "play.circle", height: Self.playbackHeight)
         let keyBindings = NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys))
         addPane(keyBindings, title: "Key Bindings", icon: "keyboard", height: Self.bindingsHeight)
@@ -201,6 +201,7 @@ extension Text {
 private struct PlaybackSettingsView: View {
     let playback: PlaybackController
     @ObservedObject var keys: APIKeySettings
+    let glass: GlassSettingsStore
     let showGlassTuning: () -> Void
 
     @AppStorage(PlaybackController.rateDefaultsKey) private var rate = 1.0
@@ -241,6 +242,7 @@ private struct PlaybackSettingsView: View {
                 }
             }
             Section {
+                HighlightColorRow(store: glass)
                 LabeledContent {
                     Button("Glass Tuning…", action: showGlassTuning)
                 } label: {

@@ -30,9 +30,10 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
         precondition(MemoryLayout<MaskUniforms>.stride == 96, "MaskUniforms layout drifted from GlassShaderCommon.h")
         precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.brushMode) == 64, "MaskUniforms.brushMode offset")
         precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.wiperSlant) == 80, "MaskUniforms.wiperSlant offset")
-        precondition(MemoryLayout<GlassUniforms>.stride == 160, "GlassUniforms layout drifted from GlassShaderCommon.h")
+        precondition(MemoryLayout<GlassUniforms>.stride == 176, "GlassUniforms layout drifted from GlassShaderCommon.h")
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.motionMode) == 112, "GlassUniforms.motionMode offset")
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.glowStrength) == 136, "GlassUniforms.glowStrength offset")
+        precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.glowColor) == 160, "GlassUniforms.glowColor offset")
         self.device = device
 
         func fail(_ reason: String) -> Bool {
@@ -169,6 +170,7 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
             u.transparencyMode = input.transparency.rawValue
             u.wiperSlant = reading.wiperSlant
             u.glowStrength = reading.glowStrength
+            u.glowColor = SIMD4(SIMD3<Float>(input.settings.highlight.glow), 0)
             u.wordRect = reading.wordRect
             u.wordMode = reading.glow.shaderValue
             u.lineRect = reading.lineRect

@@ -5,8 +5,7 @@ enum KokoroModelState: Equatable {
     /// This Mac cannot run the model; the text says why.
     case unsupported(String)
     case notDownloaded
-    /// Progress from 0 to 1.
-    case downloading(Double)
+    case downloading(TransferProgress)
     case ready
     case failed(String)
 }
@@ -31,14 +30,17 @@ final class KokoroModelStore: ObservableObject {
     private enum LeftoverFiles { case keep, discard }
 
     private static let manifestName = "manifest.json"
-    /// Sizes in MB, which weigh the progress. Loading is the check at the end; it takes seconds the first time.
+    /// Sizes in MB, which weigh the progress. The check at the end comes on top, at 100%.
     private static let modelsWeight = 132.0
     private static let pronunciationWeight = 2.0
     private static let lexiconWeight = 10.0
     private static let voicesWeight = 72.0
-    private static let loadingWeight = 10.0
-    private static let totalWeight = modelsWeight + pronunciationWeight + lexiconWeight + voicesWeight + loadingWeight
+    private static let totalWeight = modelsWeight + pronunciationWeight + lexiconWeight + voicesWeight
     private static let progressStep = 0.005
+    private static let bytesPerWeight = 1_000_000.0
+    private static let speedInterval: TimeInterval = 1
+    /// The library stores a voice of 2.6 MB in 0.52 MB.
+    private static let voiceShrinkage = 5.0
     private static let parallelVoices = 4
     private nonisolated static let voiceAttempts = 3
     /// The loaded model takes hundreds of megabytes, and about 0.1 s to load again.
@@ -49,6 +51,9 @@ final class KokoroModelStore: ObservableObject {
     /// Bumped by every download and cancel, so a download that is winding down cannot change the state.
     private var attempt = 0
     private var downloadTask: Task<Void, Never>?
+    private var speedTask: Task<Void, Never>?
+    /// Bytes downloaded for each byte that the files grow.
+    private var bytesPerStoredByte = 1.0
     /// Shared by every request. Dropping it is safe at any time: a request holds the model it is using.
     private var loadTask: Task<KokoroModel, Error>?
     private var idleTimer: Timer?
@@ -89,11 +94,12 @@ final class KokoroModelStore: ObservableObject {
         attempt += 1
         let current = attempt
         let previous = downloadTask
-        state = .downloading(0)
+        state = .downloading(TransferProgress(received: 0, total: Int64(Self.totalWeight * Self.bytesPerWeight)))
         downloadTask = Task {
             // Two downloads must not write the same files.
             await previous?.value
             guard current == attempt else { return }
+            measureSpeed(current)
             do {
                 let model = try await fetch(attempt: current)
                 guard current == attempt else { return }
@@ -144,6 +150,7 @@ final class KokoroModelStore: ObservableObject {
         done += Self.lexiconWeight
         advance(to: done, current)
 
+        if current == attempt { bytesPerStoredByte = Self.voiceShrinkage }
         try await fetchVoices { finished in
             self.advance(to: done + Self.voicesWeight * finished, current)
         }
@@ -211,10 +218,43 @@ final class KokoroModelStore: ObservableObject {
     }
 
     private func advance(to done: Double, _ current: Int) {
-        guard current == attempt, case .downloading(let shown) = state else { return }
+        guard current == attempt, case .downloading(var shown) = state else { return }
         let progress = min(1, done / Self.totalWeight)
         // Updates can arrive out of order.
-        if progress >= shown + Self.progressStep { state = .downloading(progress) }
+        guard progress >= shown.fraction + Self.progressStep || (progress == 1 && shown.fraction < 1) else { return }
+        shown.received = Int64(progress * Double(shown.total))
+        state = .downloading(shown)
+    }
+
+    /// Follows the growth of the files. The progress cannot give the speed: it jumps over files that an earlier attempt
+    /// left here.
+    private func measureSpeed(_ current: Int) {
+        speedTask?.cancel()
+        bytesPerStoredByte = 1
+        speedTask = Task { [directory] in
+            var speed = TransferSpeed()
+            var lastSize: Int64?
+            var received: Int64 = 0
+            while !Task.isCancelled, current == attempt, case .downloading = state {
+                let size = await Task.detached { Self.size(of: directory) }.value
+                guard !Task.isCancelled, current == attempt, case .downloading(var shown) = state else { return }
+                received += Int64(Double(max(0, size - (lastSize ?? size))) * bytesPerStoredByte)
+                lastSize = size
+                shown.bytesPerSecond = speed.record(received, at: Date())
+                if state != .downloading(shown) { state = .downloading(shown) }
+                try? await Task.sleep(for: .seconds(Self.speedInterval))
+            }
+        }
+    }
+
+    private nonisolated static func size(of directory: URL) -> Int64 {
+        guard let paths = FileManager.default.enumerator(atPath: directory.path) else { return 0 }
+        var size: Int64 = 0
+        while paths.nextObject() != nil {
+            guard paths.fileAttributes?[.type] as? FileAttributeType == .typeRegular else { continue }
+            size += (paths.fileAttributes?[.size] as? NSNumber)?.int64Value ?? 0
+        }
+        return size
     }
 
     private static func message(for error: Error) -> String {

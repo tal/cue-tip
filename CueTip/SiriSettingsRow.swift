@@ -12,7 +12,9 @@ struct SiriSettingsRow: View {
             case .unavailable:
                 Button("Try Again") { siri.refresh() }
             case .available:
-                if case .downloading = siri.download {
+                if case .downloading(_, let progress?) = siri.download {
+                    TransferMeter(progress: progress, cancel: siri.cancelDownload)
+                } else if case .downloading = siri.download {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Button("Cancel") { siri.cancelDownload() }
@@ -45,7 +47,8 @@ struct SiriSettingsRow: View {
     private var detail: String {
         if case .unavailable(let reason) = siri.availability { return reason }
         switch siri.download {
-        case .downloading(let offer): return "macOS is downloading \(offer.name), \(offer.sizeText)."
+        case .downloading(let offer, let progress?): return "\(offer.name): \(progress.text)"
+        case .downloading(let offer, nil): return "macOS is downloading \(offer.name), \(offer.sizeText)."
         case .failed(let reason): return reason
         case .idle:
             let names = siri.installedNames

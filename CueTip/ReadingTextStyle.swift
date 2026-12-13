@@ -53,14 +53,16 @@ struct ReadingTextStyle {
 
     let size: CGFloat
     let upcomingOpacity: CGFloat
+    let highlight: HighlightColor
     let font: NSFont
     let lineHeight: CGFloat
     /// Height of the ascender-to-descender box, centred in each line. Used for word and line rects.
     let glyphBoxHeight: CGFloat
 
-    init(size: CGFloat, upcomingOpacity: CGFloat) {
+    init(size: CGFloat, upcomingOpacity: CGFloat, highlight: HighlightColor) {
         self.size = size
         self.upcomingOpacity = upcomingOpacity
+        self.highlight = highlight
         let font = NSFont(name: Self.fontName, size: size) ?? .systemFont(ofSize: size)
         self.font = font
         lineHeight = NSLayoutManager().defaultLineHeight(for: font)
@@ -68,7 +70,8 @@ struct ReadingTextStyle {
     }
 
     init(settings: GlassSettings) {
-        self.init(size: CGFloat(settings.textSize), upcomingOpacity: CGFloat(settings.upcomingOpacity))
+        self.init(size: CGFloat(settings.textSize), upcomingOpacity: CGFloat(settings.upcomingOpacity),
+                  highlight: settings.highlight)
     }
 
     /// Font and paragraph style for the whole text, with every word in the upcoming look.
@@ -93,10 +96,10 @@ struct ReadingTextStyle {
         case .spoken:
             return ReadingWordLook(color: SIMD4(1, 1, 1, 1), shadowColor: darkShadow, shadowBlur: 3, shadowOffsetY: -1)
         case .current:
-            // #ffd08a with an amber bokeh glow, rgba(255,170,70,.55) blur 14.
+            // The highlight colour with a bokeh glow.
             return ReadingWordLook(
-                color: SIMD4(1, 208.0 / 255, 138.0 / 255, 1),
-                shadowColor: SIMD4(1, 170.0 / 255, 70.0 / 255, 0.55),
+                color: SIMD4(highlight.text, 1),
+                shadowColor: SIMD4(highlight.glow, 0.55),
                 shadowBlur: 14,
                 shadowOffsetY: 0
             )

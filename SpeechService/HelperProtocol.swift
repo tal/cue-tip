@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Protocol v3
 // stdin: one JSON envelope {op, text, mode?, control?, voice?, apiKey?} then EOF.
-// stdout: NDJSON events {audio}, {words}, {text}, terminal {status, message?}.
+// stdout: NDJSON events {audio}, {words}, {text}, {received} (bytes of a voice download so far), terminal {status, message?}.
 // Word times are seconds from the start of this request's audio, whatever the provider's own convention.
 // The app turns a status into the sentence the user sees (CueTip/SpeechHelper.swift): 401/403 rejected key, 428 missing
 // key (the message starts with the key's name), 402/429 quota, 503 unreachable, 520 to 523 Siri (SiriStatus). Never put a key in a message.
@@ -58,6 +58,7 @@ struct OutEvent: Encodable {
     var words: [WordOut]? = nil
     var voices: [VoiceOut]? = nil
     var text: String? = nil
+    var received: Int64? = nil
     var status: Int? = nil
     var message: String? = nil
 }

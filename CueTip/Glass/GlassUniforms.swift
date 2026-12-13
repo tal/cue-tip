@@ -73,7 +73,7 @@ struct GlassReadingInput {
     var wordRect: CGRect?
     /// Current line box. nil = no wiper stamp (and no ridge).
     var lineRect: CGRect?
-    /// Left edge of the current line's first word.
+    /// Where the wiped band starts: the pane's left edge. The mask fades in just left of it, out of sight.
     var lineStartX: CGFloat
     /// X of the wiper blade's centre on the current line (spoken point + wiperLead); top and bottom lean ±wiperSlant.
     var wiperX: CGFloat
@@ -138,6 +138,8 @@ struct GlassUniforms {
     var _pad2: UInt32 = 0
     // Haze brightness, haze warmth, surface grain and edge sheen.
     var background = SIMD4<Float>(0.24, 0, 1, 1)
+    /// RGB of the light behind the current word; w is unused.
+    var glowColor = SIMD4<Float>(repeating: 0)
 }
 
 extension SIMD4 where Scalar == Float {

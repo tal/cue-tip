@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 enum GlassParameter: CaseIterable {
@@ -157,8 +158,10 @@ struct GlassSettings: Equatable {
     var peekWidth: Float = 68
     var cardWidth: Float = 340
     var lineWiper: GlassFeature = .on
+    var highlight = HighlightColor.defaultValue
 
     static let lineWiperDefaultsKey = "glass.lineWiper"
+    static let highlightDefaultsKey = "glass.highlight"
 
     static let defaults = GlassSettings()
 
@@ -222,6 +225,9 @@ struct GlassSettings: Equatable {
         if let raw = defaults.string(forKey: lineWiperDefaultsKey), let feature = GlassFeature(rawValue: raw) {
             result.lineWiper = feature
         }
+        if let highlight = defaults.string(forKey: highlightDefaultsKey).flatMap(HighlightColor.init(savedValue:)) {
+            result.highlight = highlight
+        }
         return result
     }
 
@@ -230,6 +236,7 @@ struct GlassSettings: Equatable {
             defaults.set(Double(self[parameter]), forKey: parameter.defaultsKey)
         }
         defaults.set(lineWiper.rawValue, forKey: Self.lineWiperDefaultsKey)
+        defaults.set(highlight.savedValue, forKey: Self.highlightDefaultsKey)
     }
 
     func swiftConstantsString() -> String {
@@ -238,13 +245,14 @@ struct GlassSettings: Equatable {
             lines.append("var \(parameter.propertyName): Float = \(parameter.format(self[parameter]))")
         }
         lines.append("var lineWiper: GlassFeature = .\(lineWiper.rawValue)")
+        lines.append(String(format: "var highlight = HighlightColor(hex: 0x%06x)", highlight.hex))
         return lines.joined(separator: "\n")
     }
 }
 
-@MainActor final class GlassSettingsStore {
+@MainActor final class GlassSettingsStore: ObservableObject {
     private let defaults: UserDefaults
-    private(set) var settings: GlassSettings
+    @Published private(set) var settings: GlassSettings
     private var observers: [UUID: @MainActor (GlassSettings) -> Void] = [:]
 
     init(defaults: UserDefaults = .standard) {
@@ -268,6 +276,13 @@ struct GlassSettings: Equatable {
         notify()
     }
 
+    func update(highlight: HighlightColor) {
+        guard settings.highlight != highlight else { return }
+        settings.highlight = highlight
+        settings.save(to: defaults)
+        notify()
+    }
+
     func resetToDefaults() {
         settings = .defaults
         settings.save(to: defaults)
@@ -275,7 +290,7 @@ struct GlassSettings: Equatable {
     }
 
     /// Called on the main actor after every change (slider, segmented control, reset).
-    /// The reading pane uses this for text size, upcoming opacity and the line wiper.
+    /// The reading pane uses this for text size, upcoming opacity, the highlight colour and the line wiper.
     func addObserver(_ handler: @escaping @MainActor (GlassSettings) -> Void) -> ObservationToken {
         let id = UUID()
         observers[id] = handler

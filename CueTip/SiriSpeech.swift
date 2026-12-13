@@ -21,7 +21,12 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
     }
 
     enum Availability: Equatable { case checking, available, unavailable(String) }
-    enum Download: Equatable { case idle, downloading(Offer), failed(String) }
+    enum Download: Equatable {
+        case idle
+        /// The progress is nil while macOS has not started, or when it cannot be told.
+        case downloading(Offer, TransferProgress?)
+        case failed(String)
+    }
 
     @Published private(set) var availability = Availability.checking
     @Published private(set) var download = Download.idle
@@ -185,11 +190,14 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
     /// Asks macOS for a voice, on cue-tip's behalf, and waits for it to arrive.
     func download(_ offer: Offer) {
         guard downloadTask == nil else { return }
-        download = .downloading(offer)
+        download = .downloading(offer, nil)
         downloadTask = Task { [weak self] in
             var outcome = Download.idle
+            var speed = TransferSpeed()
             do {
-                try await SpeechHelper.run(HelperRequest(op: "download.siri", voice: offer.id, text: "", apiKey: nil)) { _ in }
+                try await SpeechHelper.run(HelperRequest(op: "download.siri", voice: offer.id, text: "", apiKey: nil)) { line in
+                    self?.noteProgress(of: offer, received: line.received, speed: &speed)
+                }
             } catch {
                 if Task.isCancelled {
                     // In its own task, as this one is cancelled and would end the helper at once.
@@ -207,6 +215,18 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
             self.downloadTask = nil
             self.download = outcome
             self.refresh(.readAgain)
+        }
+    }
+
+    private func noteProgress(of offer: Offer, received: Int64?, speed: inout TransferSpeed) {
+        guard case .downloading(_, let shown) = download, offer.size > 0 else { return }
+        let total = Int64(offer.size)
+        if let received {
+            let rate = speed.record(received, at: Date())
+            download = .downloading(offer, TransferProgress(received: min(received, total), total: total, bytesPerSecond: rate))
+        } else if shown != nil {
+            // It has left the download folder, so macOS is putting it in place.
+            download = .downloading(offer, TransferProgress(received: total, total: total))
         }
     }
 

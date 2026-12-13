@@ -33,7 +33,7 @@ struct MaskUniforms {
     float  rebeadSeconds;  // 44  seconds for a fully wiped texel to decay from 1 to 0 (default 7)
     float  shiftY;         // 48  whole points the text moved up this frame (0 without a reading provider)
     float  wiperX;         // 52  wiper blade centre x, pane space
-    float  lineStartX;     // 56  left edge of current line, pane space
+    float  lineStartX;     // 56  left edge of the wiped band, pane space
     float  sweepX;         // 60  STUB: full-pane sweep front x, pane space; 0 now
     uint   brushMode;      // 64  GLASS_FEATURE_*
     uint   wiperMode;      // 68  GLASS_FEATURE_* (ON while a current line is supplied)
@@ -45,7 +45,7 @@ struct MaskUniforms {
     uint   _pad2;          // 92
 };
 
-// 160 bytes, stride 160, alignment 16
+// 176 bytes, stride 176, alignment 16
 struct GlassUniforms {
     float4 textBand;              //   0  scroll view rect in pane space (x,y,w,h); band = [y, y+h]
     float4 wordRect;              //  16  current word rect, pane space; used only when wordMode == ON
@@ -68,17 +68,18 @@ struct GlassUniforms {
     float  sweepX;                // 108  STUB: 0
     uint   motionMode;            // 112  GLASS_MOTION_*
     uint   transparencyMode;      // 116  GLASS_TRANSPARENCY_*
-    uint   wordMode;              // 120  GLASS_FEATURE_*: warm glow behind the current word
+    uint   wordMode;              // 120  GLASS_FEATURE_*: glow behind the current word
     uint   wiperMode;             // 124  GLASS_FEATURE_*: wiper ridge + dark line (mask stamping is MaskUniforms.wiperMode)
     uint   sweepMode;             // 128  GLASS_FEATURE_* (always OFF)
     float  wiperSlant;              // 132  wiper blade lean, pts (default 5); centre sits at wiperX
     float  glowStrength;          // 136  word glow multiplier, 0…2 (default 1)
     uint   _pad2;                 // 140
     float4 background;           // 144  haze brightness, haze warmth, surface grain and edge sheen
+    float4 glowColor;            // 160  rgb of the light behind the current word; w unused
 };
 
 static_assert(sizeof(MaskUniforms) == 96, "MaskUniforms must be 96 bytes to match GlassUniforms.swift");
-static_assert(sizeof(GlassUniforms) == 160, "GlassUniforms must be 160 bytes to match GlassUniforms.swift");
+static_assert(sizeof(GlassUniforms) == 176, "GlassUniforms must be 176 bytes to match GlassUniforms.swift");
 
 // ---- Helpers. All `static inline`: this header is included by two .metal files. ----
 // Hashes stay in float (never half): they rely on fract() of large products.

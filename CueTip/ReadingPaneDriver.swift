@@ -74,8 +74,8 @@ final class ReadingPaneDriver {
     private static let maxScrollDelta: TimeInterval = 0.05
     private static let wiperDurationShare: TimeInterval = 0.85
     private static let minWordDuration: TimeInterval = 0.06
-    /// How far left of a line WipeMask.metal starts stamping (its ss(lineStartX - 18, lineStartX - 8) fade).
-    private static let wiperMaskInset: CGFloat = 18
+    /// How far past the pane's edges the blade starts and ends, on top of its slant, so that its ridge is out of sight.
+    private static let wiperOvershoot: CGFloat = 4
     private static let hitPadding: CGFloat = 4
     /// More words than this changing at once (a long seek) snap instead of fading.
     private static let maxFadingWords = 240
@@ -174,7 +174,8 @@ final class ReadingPaneDriver {
     private func settingsChanged(_ next: GlassSettings) {
         let previous = settings
         settings = next
-        guard previous.textSize != next.textSize || previous.upcomingOpacity != next.upcomingOpacity else { return }
+        guard previous.textSize != next.textSize || previous.upcomingOpacity != next.upcomingOpacity
+            || previous.highlight != next.highlight else { return }
         style = ReadingTextStyle(settings: next)
         restyleAll()
         if previous.textSize != next.textSize {
@@ -267,11 +268,11 @@ final class ReadingPaneDriver {
         let lineRect = textView.convert(line.rect, to: paneView)
         let box = scrollView.convert(scrollView.bounds, to: paneView)
         func visible(_ rect: CGRect) -> Bool { rect.minY >= box.minY - 0.5 && rect.maxY <= box.maxY + 0.5 }
-        // Blade centres with the whole slanted blade off the line: left of where the mask starts stamping, and past
-        // the right edge of the text area.
-        let slant = abs(CGFloat(settings.wiperSlant))
-        func leftmost(_ rect: CGRect) -> CGFloat { rect.minX - Self.wiperMaskInset - slant }
-        let rightmost = box.maxX + slant
+        // Blade centres with the whole slanted blade off the glass. The wipe spans the pane, not just the text area.
+        let pane = paneView.bounds
+        let overshoot = abs(CGFloat(settings.wiperSlant)) + Self.wiperOvershoot
+        let leftmost = pane.minX - overshoot
+        let rightmost = pane.maxX + overshoot
 
         // Moved forward to a new line: finish the previous one this frame, start the new one next frame.
         let previousLine = stampedLine
@@ -280,7 +281,7 @@ final class ReadingPaneDriver {
             let previousRect = textView.convert(layout.lines[previousLine].rect, to: paneView)
             if visible(previousRect) {
                 input.lineRect = previousRect
-                input.lineStartX = previousRect.minX
+                input.lineStartX = pane.minX
                 input.wiperX = rightmost
                 if phase == .playing { input.wordRect = wordRect }
                 return input
@@ -290,11 +291,11 @@ final class ReadingPaneDriver {
 
         let progress = wiperProgress(index: index, timing: timing)
         input.lineRect = lineRect
-        input.lineStartX = lineRect.minX
-        // The blade tracks the spoken point plus the lead, except that the first word of a line sweeps in from the far
-        // left and the last word carries it all the way right, so every line is wiped edge to edge.
+        input.lineStartX = pane.minX
+        // The blade tracks the spoken point plus the lead, except that the first word of a line sweeps in from the
+        // pane's left edge and the last word carries it to the right one, so every line is wiped edge to edge.
         let lead = CGFloat(settings.wiperLead)
-        let from = index == line.firstWord ? leftmost(lineRect) : wordRect.minX + lead
+        let from = index == line.firstWord ? leftmost : wordRect.minX + lead
         let to = index == line.lastWord ? rightmost : wordRect.maxX + lead
         input.wiperX = from + (to - from) * progress
         switch phase {
