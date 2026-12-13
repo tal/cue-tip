@@ -124,6 +124,7 @@ struct QueueItem {
   - the app is launched again while it is already running
 - It hides when playback ends, unless the user opened it by hotkey or relaunch.
 - It is draggable and remembers its position between launches (in `UserDefaults`, separate from the queue).
+- A trackpad flick (a scroll gesture that ends in momentum, at least 24 pt of finger travel) animates it to the screen corner in that direction, 12 pt from the visible-frame edge. Sideways flips left/right and up/down flips top/bottom, keeping the other side. Over the reading text only sideways flicks count, because up/down scrolls the text there. Mouse wheels never move it. The new corner is saved like a drag.
 - It highlights the current word using the speech model's word timestamps, matched against the text being spoken.
 
 ### 6a. Response cards

@@ -58,6 +58,7 @@ The floating bar shows the spoken text over the glass. The spoken line stays on 
 | Click a word | Re-synthesizes from that word and plays, from playing, paused or after the item finished |
 | Space | Play / pause. When nothing is playing, replays the last item from its first word |
 | Drag on the glass | Wipes the condensation |
+| Trackpad flick | Sends the pane to the screen corner in that direction: sideways anywhere, up/down outside the reading text |
 | Scroll | Reads ahead or back; auto-follow resumes after about 3 seconds |
 
 - Clicking the pane makes it take the keyboard (so Space works) without activating cue-tip. Other plain keys are ignored while it has the keyboard; click your own window to type there again.

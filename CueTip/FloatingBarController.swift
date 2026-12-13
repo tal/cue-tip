@@ -1,4 +1,7 @@
 import AppKit
+import os
+
+private let flickLog = Logger(subsystem: "cue-tip", category: "flick")
 
 enum FloatingBarReason: Equatable { case playback, hotkey, relaunch }
 enum FloatingBarVisibility: Equatable { case hidden, visible(FloatingBarReason) }
@@ -10,6 +13,7 @@ private final class FloatingBarPanel: NSPanel {
 
     var mouseEventTap: ((NSEvent) -> Void)?
     var spaceHandler: (() -> Void)?
+    var scrollTap: ((NSEvent) -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func sendEvent(_ event: NSEvent) {
@@ -19,6 +23,8 @@ private final class FloatingBarPanel: NSPanel {
             mouseEventTap?(event)
         case .leftMouseDragged, .leftMouseUp:
             mouseEventTap?(event)
+        case .scrollWheel:
+            scrollTap?(event)
         case .keyDown where event.keyCode == Self.spaceKeyCode
             && event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty:
             if !event.isARepeat { spaceHandler?() }
@@ -48,6 +54,16 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private static let idleStatusText = "Nothing playing"
 
     private enum FrameSource { case program, user }
+    private enum HorizontalSide { case left, right }
+    private enum VerticalSide { case top, bottom }
+    private enum FlickAxis { case horizontal, vertical }
+    private enum FlickRegion { case readingText, chrome }
+    private enum FlickState { case idle, tracking(FlickRegion), spent }
+
+    /// Finger travel (points) a trackpad gesture needs before its momentum counts as a flick.
+    private static let flickMinTravel: CGFloat = 24
+    private static let cornerMargin: CGFloat = 12
+    private static let flickAnimationDuration: TimeInterval = 0.15
 
     private let playback: PlaybackController
     private let store: QueueStore
@@ -77,6 +93,8 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private var failureHideTask: Task<Void, Never>?
     private var playbackToken: ObservationToken?
     private var screenObserver: NSObjectProtocol?
+    private var flickState: FlickState = .idle
+    private var flickTravel = CGVector.zero
 
     init(playback: PlaybackController, store: QueueStore) {
         self.playback = playback
@@ -92,6 +110,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         configurePanel()
         panel.mouseEventTap = { [weak glass] event in glass?.handleForwarded(event: event) }
         panel.spaceHandler = { [weak playback] in playback?.togglePlayPause() }
+        panel.scrollTap = { [weak self] event in self?.trackFlick(event) }
         buildContent()
         installReader()
         placeInitialFrame()
@@ -558,6 +577,81 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         button.action = action
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.widthAnchor.constraint(equalToConstant: 24).isActive = true
+    }
+
+    // MARK: Flick to a corner
+
+    /// A trackpad flick (a scroll gesture that ends in momentum) sends the pane to the screen corner in that direction:
+    /// sideways flips left/right, up/down flips top/bottom, keeping the other side. Over the reading text only sideways
+    /// flicks count, since up/down there scrolls the text. Mouse wheels (no gesture phase) never move the pane.
+    private func trackFlick(_ event: NSEvent) {
+        flickLog.debug("scroll phase=\(event.phase.rawValue) momentum=\(event.momentumPhase.rawValue) dx=\(event.scrollingDeltaX) dy=\(event.scrollingDeltaY) precise=\(event.hasPreciseScrollingDeltas)")
+        if event.phase.contains(.began) {
+            let inText = textScroll.bounds.contains(textScroll.convert(event.locationInWindow, from: nil))
+            flickState = .tracking(inText ? .readingText : .chrome)
+            flickTravel = .zero
+        }
+        guard case .tracking(let region) = flickState else {
+            if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) { flickState = .idle }
+            return
+        }
+        // Normalised to finger direction: +x right, +y down.
+        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        flickTravel.dx += event.scrollingDeltaX * sign
+        flickTravel.dy += event.scrollingDeltaY * sign
+        if event.phase.contains(.cancelled) {
+            flickState = .idle
+            return
+        }
+        guard event.momentumPhase.contains(.began) else { return }
+        flickState = .spent
+        let axis: FlickAxis = abs(flickTravel.dx) >= abs(flickTravel.dy) ? .horizontal : .vertical
+        let travel = axis == .horizontal ? flickTravel.dx : flickTravel.dy
+        flickLog.debug("flick candidate axis=\(String(describing: axis)) travel=\(travel) region=\(String(describing: region))")
+        guard abs(travel) >= Self.flickMinTravel else { return }
+        if axis == .vertical, region == .readingText { return }
+        flick(axis: axis, direction: travel > 0 ? .forward : .backward)
+    }
+
+    private enum FlickDirection { case forward, backward }
+
+    private func flick(axis: FlickAxis, direction: FlickDirection) {
+        guard let screen = panel.screen ?? NSScreen.main else { return }
+        let area = screen.visibleFrame
+        let frame = panel.frame
+        var horizontal: HorizontalSide = frame.midX < area.midX ? .left : .right
+        var vertical: VerticalSide = frame.midY > area.midY ? .top : .bottom
+        switch (axis, direction) {
+        case (.horizontal, .forward): horizontal = .right
+        case (.horizontal, .backward): horizontal = .left
+        case (.vertical, .forward): vertical = .bottom
+        case (.vertical, .backward): vertical = .top
+        }
+        let x: CGFloat
+        switch horizontal {
+        case .left: x = area.minX + Self.cornerMargin
+        case .right: x = area.maxX - Self.cornerMargin - frame.width
+        }
+        let y: CGFloat
+        switch vertical {
+        case .top: y = area.maxY - Self.cornerMargin - frame.height
+        case .bottom: y = area.minY + Self.cornerMargin
+        }
+        let target = clampedOrigin(NSPoint(x: x, y: y))
+        flickLog.debug("flick move from=\(NSStringFromPoint(frame.origin)) to=\(NSStringFromPoint(target))")
+        guard target != frame.origin else { return }
+        frameSource = .program
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.flickAnimationDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(NSRect(origin: target, size: frame.size), display: true)
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.frameSource = .user
+                UserDefaults.standard.set(NSStringFromPoint(self.panel.frame.origin), forKey: Self.originDefaultsKey)
+            }
+        })
     }
 
     // MARK: Frame persistence
