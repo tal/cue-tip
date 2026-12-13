@@ -65,7 +65,7 @@ The floating bar shows the spoken text over the glass. The spoken line stays on 
 
 ## API keys
 
-Open cue-tip’s menu bar icon and choose **Settings… → API Keys**. Paste the key of each speech service you use (**Inworld**, **Cartesia** or **ElevenLabs**) and your **Anthropic API key** for Speakable rewrites, then click **Save API Keys**. The fields mask the keys, and cue-tip stores them in its local `UserDefaults` preferences. New requests pick up saved changes immediately.
+Open cue-tip’s menu bar icon and choose **Settings… → API Keys**. Paste the key of each speech service you use (**Inworld**, which also covers Inworld Flash, **Cartesia** or **ElevenLabs**) and your **Anthropic API key** for Speakable rewrites, then click **Save API Keys**. The fields mask the keys, and cue-tip stores them in its local `UserDefaults` preferences. New requests pick up saved changes immediately.
 
 To remove a saved key, clear its field and click **Save API Keys**. For an empty field, the bundled helper still checks its environment for `INWORLD_API_KEY`, `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY` or `ANTHROPIC_API_KEY`, then checks the existing `.env` files. Kokoro, Siri and System Voice need no key. When the selected speech model cannot speak (no key, no quota, offline, Kokoro not downloaded), the System Voice takes over from that point and the floating bar says why. Your selected model does not change. Without an Anthropic key, playback uses locally stripped text when a rewrite is unavailable.
 
@@ -97,8 +97,8 @@ Speech model, voice, speed, auto-advance and glass tuning are in **Settings → 
 
 | Setting | What it does |
 |---|---|
-| Speech model | Inworld (default), Cartesia, ElevenLabs, Kokoro, Siri or System Voice, the last three on this Mac (remembered). Also on the floating bar. |
-| Voice | The selected model's voices, remembered per model. Inworld has Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia and Sarah. Also on the floating bar, where picking one speaks a short sample unless something is playing. |
+| Speech model | Inworld (default), Inworld Flash, Cartesia, ElevenLabs, Kokoro, Siri or System Voice, the last three on this Mac (remembered). Also on the floating bar. |
+| Voice | The selected model's voices, remembered per model. Inworld and Inworld Flash have Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia and Sarah. Also on the floating bar, where picking one speaks a short sample unless something is playing. |
 | Speed | 0.75× to 2× in 0.25 steps (remembered). Also on the floating bar. |
 | Auto-Advance to Next Response | Off by default. Opens the next waiting response when one finishes naturally (remembered) |
 | Glass Tuning… | Opens the glass tuning panel |
@@ -110,6 +110,7 @@ The main window lists items grouped by Claude session, with a detail pane, a Spe
 | Model | Runs | Needs |
 |---|---|---|
 | Inworld (default), Cartesia, ElevenLabs | In the cloud | An API key |
+| Inworld Flash | In the cloud | The Inworld API key. Faster and cheaper than Inworld, but without steered delivery: responses that arrive while it is selected are rewritten without steering tags. |
 | Kokoro | On this Mac | Apple silicon, a download of about 216 MB (**Settings → Playback**), and English text. Not offered on macOS 26.4 and 26.5, where Core ML crashes on it. |
 | Siri | On this Mac | A Siri voice that is on this Mac (see below) |
 | System Voice | On this Mac | Nothing. It also takes over when another model fails. |

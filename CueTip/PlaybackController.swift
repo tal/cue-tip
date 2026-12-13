@@ -346,7 +346,10 @@ final class PlaybackController {
         let tail = start.offset == 0 ? spoken.text : ns.substring(from: start.offset)
         let chunks = Self.chunks(of: tail, limit: Self.chunkLimit).flatMap { chunk in
             let range = NSRange(location: chunk.offset + start.offset, length: (chunk.text as NSString).length)
-            return voice.model == .inworld ? Self.steered(range, of: spoken) : [Chunk(text: chunk.text, offset: range.location)]
+            switch voice.model.outputControl {
+            case .steeringTags: return Self.steered(range, of: spoken)
+            case .soundTags, .emotionPresets, .none: return [Chunk(text: chunk.text, offset: range.location)]
+            }
         }
         streamTask = Task { @MainActor [weak self] in
             await self?.run(id: id, chunks: chunks, voice: voice, player: newPlayer, generation: token)
@@ -357,7 +360,7 @@ final class PlaybackController {
     private struct Chunk {
         let text: String
         let offset: Int
-        /// `text` with steering tags, for Inworld only. Every other model gets `text`, also when it takes over.
+        /// `text` with steering tags, for models with `.steeringTags`. Every other model gets `text`, also when it takes over.
         var steered: String?
     }
 
@@ -484,7 +487,11 @@ final class PlaybackController {
 
     private func speak(_ chunk: Chunk, voice: SpeechVoice, player: SpeechPlayer, generation token: Int) async throws {
         let base = player.enqueuedDuration
-        let request = voice.model == .inworld ? chunk.steered ?? chunk.text : chunk.text
+        let request: String
+        switch voice.model.outputControl {
+        case .steeringTags: request = chunk.steered ?? chunk.text
+        case .soundTags, .emotionPresets, .none: request = chunk.text
+        }
         try await voice.model.engine.stream(request, voice: voice) { [weak self] event in
             guard let self, token == self.generation else { throw CancellationError() }
             switch event {

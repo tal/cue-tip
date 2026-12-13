@@ -66,10 +66,11 @@ final class RewriteService {
             let job = waiting.removeFirst()
             guard let item = store.item(job.id) else { continue }
             let original = item.original
+            let control = SpeechModel.saved().outputControl
             running[job] = Task { [weak self] in
                 let outcome: RewriteResult
                 do {
-                    outcome = .ready(try await HaikuRewrite.rewrite(original, mode: job.mode))
+                    outcome = .ready(try await HaikuRewrite.rewrite(original, mode: job.mode, control: control))
                 } catch is CancellationError {
                     return
                 } catch {

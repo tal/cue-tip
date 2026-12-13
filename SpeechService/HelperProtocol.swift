@@ -1,7 +1,7 @@
 import Foundation
 
 // MARK: - Protocol v3
-// stdin: one JSON envelope {op, text, mode?, voice?, apiKey?} then EOF.
+// stdin: one JSON envelope {op, text, mode?, control?, voice?, apiKey?} then EOF.
 // stdout: NDJSON events {audio}, {words}, {text}, terminal {status, message?}.
 // Word times are seconds from the start of this request's audio, whatever the provider's own convention.
 // The app turns a status into the sentence the user sees (CueTip/SpeechHelper.swift): 401/403 rejected key, 428 missing
@@ -13,6 +13,8 @@ struct Envelope: Decodable {
     let op: String
     let text: String?
     let mode: String?
+    /// For rewrites: what the selected speech model supports. Missing means `.steeringTags`.
+    let control: OutputControl?
     let voice: String?
     let apiKey: String?
 }

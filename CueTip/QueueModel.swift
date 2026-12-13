@@ -15,7 +15,7 @@ struct RewriteResult: Sendable, Equatable {
 
     static let pending = RewriteResult(state: .pending, text: nil, failureReason: nil)
 
-    /// `marked` is the rewrite as the model wrote it, with inline steering tags.
+    /// `marked` is the rewrite as the model wrote it, with any inline steering tags.
     static func ready(_ marked: String) -> RewriteResult {
         let (text, cues) = SpeechMarkup.parse(marked)
         return RewriteResult(state: .ready, text: text, cues: cues, failureReason: nil)

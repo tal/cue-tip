@@ -20,14 +20,14 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 | Rewrite model | Claude Haiku, run when the item is enqueued |
 | Rewrite modes | Per item: **Full** (translate the format, keep all content) or **Summary**. The user switches between them. |
 | Rewrite failure, or still running at Play | Play a rules-based markdown strip of the original and mark the item |
-| Speech model | Picker above the voice picker: Inworld (default), Cartesia, ElevenLabs, Kokoro (on device), Siri (macOS's own Siri voices, through a private API kept in the helper), System Voice (the standard macOS voices; `.apple` in code). The System Voice takes over, with a notice, when the selected model cannot speak. Added 2026-12-11. |
+| Speech model | Picker above the voice picker: Inworld (default), Inworld Flash (added 2026-12-12), Cartesia, ElevenLabs, Kokoro (on device), Siri (macOS's own Siri voices, through a private API kept in the helper), System Voice (the standard macOS voices; `.apple` in code). The System Voice takes over, with a notice, when the selected model cannot speak. Added 2026-12-11. |
 | API keys | Inworld, Cartesia, ElevenLabs and Anthropic keys are entered in Settings and saved in `UserDefaults`. Environment variables and `.env` files work as fallbacks. |
 | Persistence | In memory only. The queue clears on quit. |
 | Auto-play | None by default. Everything waits in the queue. An opt-in **Auto-Advance** setting (off by default) opens the next waiting response when one finishes naturally. A new arrival never auto-opens when idle. |
 | Enqueue signal | A short, subtle sound. No notification and no badge. |
 | Other sources | Global hotkey to read the selection, clipboard, and a paste box in the window |
 | Playback controls | Play/pause, skip and stop, global hotkeys, speed control |
-| Voice | Picker (Settings and floating bar), remembered per speech model. Inworld: Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia, Sarah; `inworld-tts-2`. Added 2026-12-09. |
+| Voice | Picker (Settings and floating bar), remembered per speech model. Inworld: Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia, Sarah; `inworld-tts-2`. Inworld Flash: the same voices; `inworld-tts-2-flash`. Added 2026-12-09. |
 | Word timing | Word timestamps from the speech model, in seconds from the start of each request's audio |
 
 ## Components
@@ -92,7 +92,7 @@ struct QueueItem {
 - On enqueue, the app starts the **Full** rewrite with Haiku. **Summary** is generated the first time the user selects it, and the result is cached on the item.
 - **Full:** keep all information. Turn tables, lists, paths and inline code into natural spoken prose. Describe long code blocks instead of reading them.
 - **Summary:** a short spoken summary of the outcome.
-- **Delivery:** both rewrites carry Inworld steering tags such as `[say warmly with an upbeat pace]` and `[reset]`, chosen by Haiku from the meaning of the message. `SpeechMarkup` separates them from the text, so the tags reach Inworld but are never displayed, counted or highlighted. Original and fallback text is spoken without steering. The other speech models get the text without tags, also when the System Voice takes over from Inworld.
+- **Delivery:** both rewrites carry Inworld steering tags such as `[say warmly with an upbeat pace]` and `[reset]`, chosen by Haiku from the meaning of the message. `SpeechMarkup` separates them from the text, so the tags reach Inworld but are never displayed, counted or highlighted. Original and fallback text is spoken without steering. The other speech models get the text without tags, also when the System Voice takes over from Inworld. While Inworld Flash is selected, Haiku is asked for rewrites without tags, because Flash ignores them. Each speech model declares what it supports as one `OutputControl` case (`SpeechService/OutputControl.swift`): `steeringTags` (Inworld), `soundTags` (Inworld Flash), `emotionPresets` (Cartesia, not sent yet) or `none`. Rewrites and speech requests follow that case.
 - **Fallback:** if Play is pressed while the rewrite is `pending` or `failed`, play a deterministic markdown strip of the original. The item shows a "fallback" marker.
 - The original text is always kept and can be played via **Original**.
 - The API call runs in the bundled helper, as Inworld calls do today, so the app never holds keys.

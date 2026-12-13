@@ -51,6 +51,7 @@ enum HelperError: LocalizedError, Equatable {
 struct HelperRequest: Encodable {
     let op: String
     var mode: String? = nil
+    var control: OutputControl? = nil
     var voice: String? = nil
     let text: String
     let apiKey: String?
