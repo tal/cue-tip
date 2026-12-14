@@ -77,6 +77,8 @@ struct HelperLine: Decodable {
         let state: State?
         let timing: Timing?
         let quality: Quality?
+        let accent: String?
+        let gender: VoiceGender?
     }
     let audio: Data?
     let words: [Word]?

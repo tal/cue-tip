@@ -155,8 +155,13 @@ struct ElevenLabsVoicePage {
 func decodeElevenLabsVoices(_ body: Data) throws -> ElevenLabsVoicePage {
     struct Page: Decodable {
         struct Voice: Decodable {
+            struct Labels: Decodable {
+                let accent: String?
+                let gender: String?
+            }
             let voice_id: String?
             let name: String?
+            let labels: Labels?
         }
         let voices: [Voice]?
         let has_more: Bool?
@@ -168,7 +173,16 @@ func decodeElevenLabsVoices(_ body: Data) throws -> ElevenLabsVoicePage {
     let listed = voices.compactMap { voice -> VoiceOut? in
         guard let id = voice.voice_id, !id.isEmpty else { return nil }
         let name = voice.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return VoiceOut(id: id, name: name.isEmpty ? id : name)
+        let accent = voice.labels?.accent?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let gender: VoiceOut.Gender?
+        switch voice.labels?.gender?.lowercased() {
+        case "female": gender = .female
+        case "male": gender = .male
+        case "neutral", "non-binary", "nonbinary", "androgynous": gender = .neutral
+        default: gender = nil
+        }
+        return VoiceOut(id: id, name: name.isEmpty ? id : name, accent: accent?.isEmpty == false ? accent : nil,
+                        gender: gender)
     }
     return ElevenLabsVoicePage(voices: listed, nextPageToken: page.has_more == true ? page.next_page_token : nil)
 }

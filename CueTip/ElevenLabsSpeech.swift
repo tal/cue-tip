@@ -79,10 +79,10 @@ final class ElevenLabsSpeech: SpeechEngine {
     }
 
     private func apply(_ listed: [HelperLine.Voice]) {
-        let list = listed.map { SpeechVoice(model: .elevenLabs, id: $0.id, displayName: $0.name) }
+        let list = listed.map { Self.voice(id: $0.id, name: $0.name, accent: $0.accent ?? "", gender: $0.gender) }
         guard !list.isEmpty, list != voices else { return }
         voices = list
-        if let data = try? JSONEncoder().encode(listed.map { [$0.id, $0.name] }) {
+        if let data = try? JSONEncoder().encode(listed.map { [$0.id, $0.name, $0.accent ?? "", $0.gender?.rawValue ?? ""] }) {
             UserDefaults.standard.set(data, forKey: Self.cacheKey)
         }
         NotificationCenter.default.post(name: .speechVoicesChanged, object: self)
@@ -91,7 +91,18 @@ final class ElevenLabsSpeech: SpeechEngine {
     private static func cachedVoices() -> [SpeechVoice]? {
         guard let data = UserDefaults.standard.data(forKey: cacheKey),
               let pairs = try? JSONDecoder().decode([[String]].self, from: data) else { return nil }
-        let list = pairs.compactMap { $0.count == 2 ? SpeechVoice(model: .elevenLabs, id: $0[0], displayName: $0[1]) : nil }
+        // Lists cached by earlier versions have fewer fields: two before accents, three before genders.
+        let list = pairs.compactMap { fields in
+            (2...4).contains(fields.count)
+                ? voice(id: fields[0], name: fields[1], accent: fields.count >= 3 ? fields[2] : "",
+                        gender: fields.count == 4 ? VoiceGender(rawValue: fields[3]) : nil)
+                : nil
+        }
         return list.isEmpty ? nil : list
+    }
+
+    private static func voice(id: String, name: String, accent: String, gender: VoiceGender?) -> SpeechVoice {
+        SpeechVoice(model: .elevenLabs, id: id, displayName: name, variant: VoiceVariant.describe(label: accent),
+                    gender: gender)
     }
 }

@@ -18,6 +18,13 @@ struct TransferProgress: Equatable {
         return bytesPerSecond < 1_000 ? "\(amount) · Waiting for data…" : "\(amount) · \(Self.format(Int64(bytesPerSecond)))/s"
     }
 
+    /// Just the speed, such as "12.4 MB/s", for a narrow place.
+    var speedText: String {
+        guard received < total else { return "Finishing…" }
+        guard let bytesPerSecond else { return "Starting…" }
+        return bytesPerSecond < 1_000 ? "Waiting…" : "\(Self.format(Int64(bytesPerSecond)))/s"
+    }
+
     private static func format(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }

@@ -62,6 +62,8 @@ import Foundation
     @objc var primaryLanguage: NSString? { get }
     @objc var assetSize: Int { get }
     @objc var canBeDownloaded: Bool { get }
+    /// 1 male, 2 female, 0 neither (Apple's gender-neutral voice, Quinn). Seen on macOS 27; checked before use.
+    @objc var gender: Int { get }
 }
 
 /// The statuses of the Siri ops (CueTip/SpeechHelper.swift has the sentences).
@@ -297,6 +299,7 @@ final class SiriService: @unchecked Sendable {
         /// Apple's public name for it, such as "Voice 2".
         let label: String
         let size: Int
+        let gender: VoiceOut.Gender?
     }
 
     /// The Siri voices Apple offers for download. Empty when the catalogue cannot be read; installed voices still work.
@@ -313,7 +316,22 @@ final class SiriService: @unchecked Sendable {
             guard (entry.voiceId as String?)?.hasPrefix("com.apple.siri.natural.") == true, entry.canBeDownloaded,
                   let name = entry.name as String?, let language = entry.primaryLanguage as String? else { return nil }
             return CatalogVoice(voice: SiriVoice(language: language, name: name),
-                                label: entry.localizedName as String? ?? name, size: entry.assetSize)
+                                label: entry.localizedName as String? ?? name, size: entry.assetSize,
+                                gender: Self.gender(of: object, entry))
+        }
+    }
+
+    /// Optional, so that a macOS without it still lists voices. The getter must return an integer.
+    private static func gender(of object: AnyObject, _ entry: SiriCatalogEntry) -> VoiceOut.Gender? {
+        let selector = NSSelectorFromString("gender")
+        guard object.responds(to: selector), let type = object_getClass(object),
+              let method = class_getInstanceMethod(type, selector), let encoding = method_getTypeEncoding(method),
+              String(cString: encoding).hasPrefix("q") else { return nil }
+        switch entry.gender {
+        case 1: return .male
+        case 2: return .female
+        case 0: return .neutral
+        default: return nil
         }
     }
 

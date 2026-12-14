@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The Siri voices that can be downloaded, with their sizes, in the Speech pane of Settings.
+/// The Siri voices on this Mac, and a menu of the ones in other languages, in the Speech pane of Settings. Voices in the
+/// user's own language download from the voice table, where every download shows its progress.
 struct SiriSettingsRow: View {
     @ObservedObject var siri: SiriSpeech
 
@@ -12,16 +13,15 @@ struct SiriSettingsRow: View {
             case .unavailable:
                 Button("Try Again") { siri.refresh() }
             case .available:
-                if case .downloading(_, let progress?) = siri.download {
-                    TransferMeter(progress: progress, cancel: siri.cancelDownload)
-                } else if case .downloading = siri.download {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Button("Cancel") { siri.cancelDownload() }
+                Menu("Other Languages") {
+                    ForEach(otherLanguages) { offer in
+                        // Apple offers only natural voices for download here.
+                        Button("\(offer.name), \(offer.language) – Natural, \(offer.sizeText)") { siri.download(offer) }
+                            .disabled(isDownloading(offer))
                     }
-                } else {
-                    Menu("Download") { offers }.fixedSize().disabled(siri.offers.isEmpty)
                 }
+                .fixedSize()
+                .disabled(otherLanguages.isEmpty)
             }
         } label: {
             Text("Siri Voices")
@@ -30,31 +30,21 @@ struct SiriSettingsRow: View {
         .onAppear { siri.refresh() }
     }
 
-    /// The user's own language first, the others one level down.
-    @ViewBuilder private var offers: some View {
+    private var otherLanguages: [SiriSpeech.Offer] {
         let own = Locale.preferredLanguages.first?.prefix(2) ?? "en"
-        ForEach(siri.offers.filter { $0.id.hasPrefix(own) }, content: button)
-        Menu("Other Languages") {
-            ForEach(siri.offers.filter { !$0.id.hasPrefix(own) }, content: button)
-        }
+        return siri.offers.filter { !$0.id.hasPrefix(own) }
     }
 
-    private func button(_ offer: SiriSpeech.Offer) -> some View {
-        // Apple offers only natural voices for download here.
-        Button("\(offer.name), \(offer.language) – Natural, \(offer.sizeText)") { siri.download(offer) }
+    private func isDownloading(_ offer: SiriSpeech.Offer) -> Bool {
+        if case .downloading = siri.downloads[offer.id] { return true }
+        return false
     }
 
     private var detail: String {
         if case .unavailable(let reason) = siri.availability { return reason }
-        switch siri.download {
-        case .downloading(let offer, let progress?): return "\(offer.name): \(progress.text)"
-        case .downloading(let offer, nil): return "macOS is downloading \(offer.name), \(offer.sizeText)."
-        case .failed(let reason): return reason
-        case .idle:
-            let names = siri.installedNames
-            let kinds = [("Natural", names.natural), ("Other", names.other)].filter { !$0.1.isEmpty }
-            guard !kinds.isEmpty else { return "None on this Mac yet." }
-            return kinds.map { "\($0.0): \($0.1.formatted(.list(type: .and)))." }.joined(separator: " ")
-        }
+        let names = siri.installedNames
+        let kinds = [("Natural", names.natural), ("Other", names.other)].filter { !$0.1.isEmpty }
+        guard !kinds.isEmpty else { return "None on this Mac yet. Download one below." }
+        return kinds.map { "\($0.0): \($0.1.formatted(.list(type: .and)))." }.joined(separator: " ")
     }
 }

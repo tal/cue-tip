@@ -134,8 +134,26 @@ struct SpeechVoice: Hashable, Sendable {
 
     let model: SpeechModel
     let id: String
+    /// The name in menus, such as on the floating bar. Can carry the variant and other notes.
     let displayName: String
     var placement = Placement.top
+    /// The voice's own name, for the Name column of the Settings voice table.
+    let name: String
+    /// The accent or language it speaks, such as "Australian" or "French (Canada)". Empty when not known.
+    let variant: String
+    /// Nil when not known.
+    let gender: VoiceGender?
+
+    init(model: SpeechModel, id: String, displayName: String, placement: Placement = .top,
+         name: String? = nil, variant: String = "", gender: VoiceGender? = nil) {
+        self.model = model
+        self.id = id
+        self.displayName = displayName
+        self.placement = placement
+        self.name = name ?? displayName
+        self.variant = variant
+        self.gender = gender
+    }
 
     /// The name without the description that can follow it, as in "Heart (American)", "Daniel, United Kingdom" or
     /// "George - Storyteller".
@@ -162,3 +180,47 @@ struct SpeechVoice: Hashable, Sendable {
 
 /// Whether a saved voice was picked from the engine's list or typed in Settings (`SpeechEngine.customVoice(id:)`).
 private enum VoiceOrigin: String { case listed, typed }
+
+/// How a voice sounds, as its maker labels it. Neutral is a voice made to sound like neither, such as Siri's Quinn.
+enum VoiceGender: String, Codable, Sendable {
+    case female, male, neutral
+
+    var title: String {
+        switch self {
+        case .female: return "Female"
+        case .male: return "Male"
+        case .neutral: return "Neutral"
+        }
+    }
+}
+
+/// How the Settings voice table names the accent or language of a voice, from its language code.
+enum VoiceVariant {
+    /// English voices by accent; other languages by name, with the region when there is one.
+    static func describe(language code: String?) -> String {
+        guard let code, !code.isEmpty else { return "" }
+        let locale = Locale(identifier: code)
+        let language = locale.language.languageCode?.identifier
+        let region = locale.region?.identifier
+        if language == "en" {
+            if code.lowercased().contains("gbsct") { return "Scottish" }
+            if let region, let accent = englishAccents[region] { return accent }
+        }
+        if language == "en" || language == nil, let region {
+            return Locale.current.localizedString(forRegionCode: region) ?? region
+        }
+        return Locale.current.localizedString(forIdentifier: code) ?? code
+    }
+
+    /// Accent names for ElevenLabs' lower-case labels such as "american" or "british-essex".
+    static func describe(label: String?) -> String {
+        guard let label, !label.isEmpty else { return "" }
+        return label.split(separator: "-").map { $0.capitalized }.joined(separator: " ")
+    }
+
+    private static let englishAccents = [
+        "US": "American", "GB": "British", "AU": "Australian", "ZA": "South African", "IE": "Irish", "IN": "Indian",
+        "NZ": "New Zealand", "CA": "Canadian", "SG": "Singaporean", "NG": "Nigerian", "KE": "Kenyan", "PH": "Filipino",
+        "JM": "Jamaican", "HK": "Hong Kong", "SC": "Scottish",
+    ]
+}

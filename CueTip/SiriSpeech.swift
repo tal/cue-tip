@@ -4,7 +4,8 @@ import Foundation
 /// (SpeechService/SiriService.swift). Audio is 16-bit PCM.
 ///
 /// The voices are macOS's, shared with Siri and other apps. cue-tip lists the ones that are here and asks for another
-/// only from `download(_:)`; it never removes one. The list is kept in `UserDefaults` for the next launch.
+/// only from `download(_:)`; it never removes one. Several can download at once. The list is kept in `UserDefaults` for
+/// the next launch.
 @MainActor
 final class SiriSpeech: SpeechEngine, ObservableObject {
     static let shared = SiriSpeech()
@@ -16,20 +17,23 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
         let id: String
         let name: String
         let language: String
+        /// The accent or language, as the Settings voice table shows it.
+        let variant: String
+        let gender: VoiceGender?
         let size: Int
         var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
     }
 
     enum Availability: Equatable { case checking, available, unavailable(String) }
     enum Download: Equatable {
-        case idle
         /// The progress is nil while macOS has not started, or when it cannot be told.
-        case downloading(Offer, TransferProgress?)
+        case downloading(TransferProgress?)
         case failed(String)
     }
 
     @Published private(set) var availability = Availability.checking
-    @Published private(set) var download = Download.idle
+    /// Downloads running or failed, by voice ID. A voice leaves once it arrives or its download is cancelled.
+    @Published private(set) var downloads: [String: Download] = [:]
     @Published private(set) var offers: [Offer] = []
     @Published private(set) var voices: [SpeechVoice]
     /// The names of the voices on this Mac, for Settings.
@@ -42,7 +46,11 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
     /// What a refresh does about a list that is already being read.
     enum RunningList { case accept, readAgain }
     private var runningList = RunningList.accept
-    private var downloadTask: Task<Void, Never>?
+    private var downloadTasks: [String: Task<Void, Never>] = [:]
+
+    var isDownloading: Bool {
+        downloads.values.contains { if case .downloading = $0 { return true } else { return false } }
+    }
 
     private static let cacheKey = "siriVoices"
     /// Stand in before the first list and when it is empty, as every model has to offer a voice.
@@ -145,25 +153,28 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
             // Without times from the service, the highlight follows an estimate, and the user should know.
             return SpeechVoice(model: .siri, id: voice.id,
                                displayName: voice.timing == .estimated ? "\(name), approximate highlighting" : name,
-                               placement: hasNatural && voice.quality != .natural ? .submenu : .top)
+                               placement: hasNatural && voice.quality != .natural ? .submenu : .top,
+                               name: voice.quality == .natural ? "\(Self.name(of: voice)) (Natural)" : Self.name(of: voice),
+                               variant: VoiceVariant.describe(language: voice.language), gender: voice.gender)
         }.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
         let offered = list.isEmpty ? [Self.noVoice] : list
         if offered != voices {
             voices = offered
-            if let data = try? JSONEncoder().encode(list.map { [$0.id, $0.displayName, $0.placement.rawValue] }) {
+            if let data = try? JSONEncoder().encode(list.map { [$0.id, $0.displayName, $0.placement.rawValue, $0.name, $0.variant, $0.gender?.rawValue ?? ""] }) {
                 UserDefaults.standard.set(data, forKey: Self.cacheKey)
             }
             NotificationCenter.default.post(name: .speechVoicesChanged, object: self)
         }
 
-        // Asked for before cue-tip was last quit, and still on its way. After a failure, the user decides.
-        if download == .idle, let waiting = listed.first(where: { $0.state == .requested }) {
+        // Asked for before cue-tip was last quit, and still on their way. After a failure, the user decides.
+        for waiting in listed where waiting.state == .requested && downloads[waiting.id] == nil {
             download(Self.offer(waiting))
         }
     }
 
     private static func offer(_ voice: HelperLine.Voice) -> Offer {
-        Offer(id: voice.id, name: name(of: voice), language: languageName(voice.language), size: voice.size ?? 0)
+        Offer(id: voice.id, name: name(of: voice), language: languageName(voice.language),
+              variant: VoiceVariant.describe(language: voice.language), gender: voice.gender, size: voice.size ?? 0)
     }
 
     /// Siri's own name for a voice, or Apple's "Voice 6" for one that has only a code such as "en-US-G".
@@ -181,19 +192,24 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
         guard let data = UserDefaults.standard.data(forKey: cacheKey),
               let pairs = try? JSONDecoder().decode([[String]].self, from: data) else { return [] }
         return pairs.compactMap { fields in
-            guard fields.count == 3, let placement = SpeechVoice.Placement(rawValue: fields[2]) else { return nil }
-            return SpeechVoice(model: .siri, id: fields[0], displayName: fields[1], placement: placement)
+            // Lists cached by earlier versions have three fields (before the voice table) or five (before genders). The
+            // table then shows less until a refresh.
+            guard [3, 5, 6].contains(fields.count),
+                  let placement = SpeechVoice.Placement(rawValue: fields[2]) else { return nil }
+            return SpeechVoice(model: .siri, id: fields[0], displayName: fields[1], placement: placement,
+                               name: fields.count >= 5 ? fields[3] : nil, variant: fields.count >= 5 ? fields[4] : "",
+                               gender: fields.count == 6 ? VoiceGender(rawValue: fields[5]) : nil)
         }
     }
 
     // MARK: Download
 
-    /// Asks macOS for a voice, on cue-tip's behalf, and waits for it to arrive.
+    /// Asks macOS for a voice, on cue-tip's behalf, and waits for it to arrive. Other voices can download meanwhile.
     func download(_ offer: Offer) {
-        guard downloadTask == nil else { return }
-        download = .downloading(offer, nil)
-        downloadTask = Task { [weak self] in
-            var outcome = Download.idle
+        guard downloadTasks[offer.id] == nil else { return }
+        downloads[offer.id] = .downloading(nil)
+        downloadTasks[offer.id] = Task { [weak self] in
+            var failure: String?
             var speed = TransferSpeed()
             do {
                 try await SpeechHelper.run(HelperRequest(op: "download.siri", voice: offer.id, text: "", apiKey: nil)) { line in
@@ -206,32 +222,32 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
                         try await SpeechHelper.run(HelperRequest(op: "withdraw.siri", voice: offer.id, text: "", apiKey: nil)) { _ in }
                     }
                     if case .failure = await withdrawal.result {
-                        outcome = .failed("The download could not be cancelled. macOS may still finish it.")
+                        failure = "The download could not be cancelled. macOS may still finish it."
                     }
                 } else {
-                    outcome = .failed(error.localizedDescription)
+                    failure = error.localizedDescription
                 }
             }
             guard let self else { return }
-            self.downloadTask = nil
-            self.download = outcome
+            self.downloadTasks[offer.id] = nil
+            self.downloads[offer.id] = failure.map(Download.failed)
             self.refresh(.readAgain)
         }
     }
 
     private func noteProgress(of offer: Offer, received: Int64?, speed: inout TransferSpeed) {
-        guard case .downloading(_, let shown) = download, offer.size > 0 else { return }
+        guard case .downloading(let shown) = downloads[offer.id], offer.size > 0 else { return }
         let total = Int64(offer.size)
         if let received {
             let rate = speed.record(received, at: Date())
-            download = .downloading(offer, TransferProgress(received: min(received, total), total: total, bytesPerSecond: rate))
+            downloads[offer.id] = .downloading(TransferProgress(received: min(received, total), total: total, bytesPerSecond: rate))
         } else if shown != nil {
             // It has left the download folder, so macOS is putting it in place.
-            download = .downloading(offer, TransferProgress(received: total, total: total))
+            downloads[offer.id] = .downloading(TransferProgress(received: total, total: total))
         }
     }
 
-    func cancelDownload() { downloadTask?.cancel() }
+    func cancelDownload(_ id: String) { downloadTasks[id]?.cancel() }
 }
 
 private enum SiriSpeechError: LocalizedError {

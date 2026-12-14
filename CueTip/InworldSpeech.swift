@@ -38,9 +38,11 @@ final class InworldSpeech: SpeechEngine {
     private init(model: SpeechModel, op: String) {
         self.model = model
         self.op = op
-        voices = ["Aoife", "Evelyn", "Heather", "Indi", "Joanne", "Seraphine", "Tahlia", "Sarah"].map {
-            SpeechVoice(model: model, id: $0, displayName: $0)
-        }
+        // Accents from each voice's page at inworld.ai/voices. All eight are female voices.
+        voices = [
+            ("Aoife", "Irish"), ("Evelyn", "American"), ("Heather", "American"), ("Indi", "Australian"),
+            ("Joanne", "American"), ("Seraphine", "Australian"), ("Tahlia", "Australian"), ("Sarah", "American"),
+        ].map { SpeechVoice(model: model, id: $0.0, displayName: $0.0, variant: $0.1, gender: .female) }
     }
 
     func stream(_ text: String, voice: SpeechVoice, speed: Float,

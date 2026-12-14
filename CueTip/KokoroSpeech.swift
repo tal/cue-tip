@@ -39,7 +39,10 @@ final class KokoroSpeech: SpeechEngine {
         let accents = ["af": "American", "am": "American", "bf": "British", "bm": "British"]
         let parts = id.split(separator: "_")
         guard parts.count == 2, let accent = accents[String(parts[0])] else { return nil }
-        return SpeechVoice(model: .kokoro, id: id, displayName: "\(parts[1].capitalized) (\(accent))")
+        let name = parts[1].capitalized
+        let gender: VoiceGender? = parts[0].hasSuffix("f") ? .female : parts[0].hasSuffix("m") ? .male : nil
+        return SpeechVoice(model: .kokoro, id: id, displayName: "\(name) (\(accent))", name: name, variant: accent,
+                           gender: gender)
     }
     var defaultVoice: SpeechVoice { voices.first { $0.id == "af_heart" } ?? voices[0] }
     /// Kokoro divides each phoneme's predicted length by the speed and documents no bounds. Above 2 most phonemes

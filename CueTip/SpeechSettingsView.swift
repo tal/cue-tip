@@ -8,6 +8,8 @@ struct SpeechSettingsView: View {
     @StateObject private var selection: SpeechSelection
     @ObservedObject private var kokoro = KokoroModelStore.shared
     @ObservedObject private var siri = SiriSpeech.shared
+    /// The model whose picker is on Custom before an ID has been typed. A typed voice shows Custom by itself.
+    @State private var customPending: SpeechModel?
 
     init(playback: PlaybackController, keys: APIKeySettings) {
         self.playback = playback
@@ -31,8 +33,8 @@ struct SpeechSettingsView: View {
             }
             Section {
                 setupRow
-                voicePicker.disabled(status(of: model) != .ready)
-                if case .accepted(let prompt) = model.engine.customVoices {
+                voiceTable
+                if case .accepted(let prompt) = model.engine.customVoices, voiceChoice == .custom {
                     CustomVoiceRow(current: selection.voice, listed: selection.voices, prompt: prompt) { id in
                         guard let voice = model.engine.customVoice(id: id) else { return .rejected }
                         playback.selectVoice(voice, .silent)
@@ -41,8 +43,7 @@ struct SpeechSettingsView: View {
                     .id(model)  // A fresh field per model, so one model's ID doesn't carry over to the other.
                     .disabled(status(of: model) != .ready)
                 }
-                VoiceSampleRow(preview: playback.voicePreview, reading: selection.reading, play: playback.playVoiceSample)
-                    .disabled(status(of: model) != .ready)
+                VoiceSampleStatus(preview: playback.voicePreview, reading: selection.reading)
             } header: {
                 Text("\(model.displayName) Settings")
             } footer: {
@@ -51,6 +52,32 @@ struct SpeechSettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear { siri.refresh() }
+        // Picking a listed voice anywhere, such as on the floating bar, takes the picker off Custom.
+        .onChange(of: selection.voice) { customPending = nil }
+    }
+
+    /// What the Settings voice picker shows: a listed voice, or Custom for a typed ID or one about to be typed.
+    private enum VoiceChoice: Hashable { case listed(SpeechVoice), custom }
+
+    private var takesCustomVoices: Bool {
+        if case .accepted = model.engine.customVoices { return true }
+        return false
+    }
+
+    private var voiceChoice: VoiceChoice {
+        guard takesCustomVoices else { return .listed(selection.voice) }
+        if customPending == model || !selection.voices.contains(selection.voice) { return .custom }
+        return .listed(selection.voice)
+    }
+
+    private func choose(_ choice: VoiceChoice) {
+        switch choice {
+        case .listed(let voice):
+            customPending = nil
+            playback.selectVoice(voice, .silent)
+        case .custom:
+            customPending = model
+        }
     }
 
     /// What the model needs before it can speak.
@@ -85,31 +112,238 @@ struct SpeechSettingsView: View {
         }
     }
 
-    /// A `Picker` cannot hold a submenu, so a model that needs one gets a menu of checkmarked items.
-    @ViewBuilder private var voicePicker: some View {
-        let others = selection.voices.filter { $0.placement == .submenu }
-        let shown = selection.voice.pickerVoices
-        if others.isEmpty {
-            Picker("Voice", selection: Binding(get: { selection.voice }, set: { playback.selectVoice($0, .silent) })) {
-                ForEach(shown, id: \.self) { voice in
-                    Text(voice.displayName).tag(voice)
+    // MARK: Voice table
+
+    /// Every voice of the model, with the ones that can't be used yet greyed out. Clicking a row selects its voice.
+    private var voiceTable: some View {
+        let rows = voiceRows
+        return Table(rows, selection: Binding(get: { selectedRow }, set: { select($0, in: rows) })) {
+            TableColumn("Name") { row in
+                Text(row.name).foregroundStyle(row.usability == .usable ? .primary : .secondary).help(row.help)
+            }
+            .width(min: 100)  // Takes whatever the fixed columns leave.
+            TableColumn("Variant") { row in
+                Text(row.variant).foregroundStyle(.secondary).help(row.help)
+            }
+            .width(96)
+            TableColumn("Gender") { row in
+                Text(row.gender?.title ?? "").foregroundStyle(.secondary).help(row.help)
+            }
+            .width(64)
+            TableColumn("") { row in
+                HStack {
+                    Spacer(minLength: 0)
+                    if let download = row.download {
+                        VoiceDownloadCell(download: download, name: row.name)
+                    } else {
+                        VoicePlayButton(preview: playback.voicePreview, row: row, reading: selection.reading) { voice in
+                            playback.playVoiceSample(voice)
+                        }
+                    }
                 }
             }
-        } else {
-            LabeledContent("Voice") {
-                Menu(selection.voice.displayName) {
-                    ForEach(selection.voices.filter { $0.placement == .top }, id: \.self, content: voiceItem)
-                    Divider()
-                    Menu("Other Voices") { ForEach(others, id: \.self, content: voiceItem) }
-                }
-                .fixedSize()
+            .width(110)  // Room for a spinner, a speed such as "12.4 MB/s" and a cancel button.
+        }
+        // A table's rows are 24 points and its header 28. Long lists scroll.
+        .frame(height: CGFloat(min(rows.count, 10)) * 24 + 30)
+        .accessibilityLabel("Voices")
+    }
+
+    private var voiceRows: [VoiceRow] {
+        let usability = VoiceRow.Usability(status(of: model), model: model)
+        // Kokoro is one download for all of its voices, so every row shows the same one.
+        let modelDownload = model == .kokoro ? kokoroDownload : nil
+        // Siri stands in a placeholder before any voice is known; it isn't a voice to list.
+        var rows = selection.voices.filter { !($0.model == .siri && $0.id.isEmpty) }.map { voice in
+            VoiceRow(id: .voice(voice.id), name: voice.name, variant: voice.variant, gender: voice.gender, voice: voice,
+                     usability: usability, detail: voice.displayName, download: modelDownload)
+        }
+        if model == .siri {
+            // The voices Apple offers in the user's language, and any other that is downloading or failed to. The rest
+            // are in the Other Languages menu.
+            let own = Locale.preferredLanguages.first?.prefix(2) ?? "en"
+            rows += siri.offers.filter { $0.id.hasPrefix(own) || siri.downloads[$0.id] != nil }.map { offer in
+                VoiceRow(id: .offer(offer.id), name: "\(offer.name) (Natural)", variant: offer.variant, gender: offer.gender,
+                         voice: nil,
+                         usability: .notDownloaded, detail: "\(offer.name), \(offer.language), \(offer.sizeText)",
+                         download: siriDownload(offer))
+            }
+        }
+        if takesCustomVoices {
+            let typed = selection.voices.contains(selection.voice) ? nil : selection.voice
+            rows.append(VoiceRow(id: .custom, name: "Custom", variant: typed?.id ?? "", gender: nil, voice: typed,
+                                 usability: usability, detail: "A voice ID from your account, such as a cloned voice."))
+        }
+        return rows
+    }
+
+    private var kokoroDownload: VoiceRow.Download? {
+        switch kokoro.state {
+        case .notDownloaded: return .available(size: KokoroModelStore.downloadSize, start: kokoro.download)
+        case .downloading(let progress): return .downloading(progress, cancel: kokoro.cancelDownload)
+        case .failed(let reason): return .failed(reason, retry: kokoro.download)
+        case .ready, .unsupported: return nil
+        }
+    }
+
+    private func siriDownload(_ offer: SiriSpeech.Offer) -> VoiceRow.Download {
+        switch siri.downloads[offer.id] {
+        case nil: return .available(size: offer.sizeText) { siri.download(offer) }
+        case .downloading(let progress): return .downloading(progress) { siri.cancelDownload(offer.id) }
+        case .failed(let reason): return .failed(reason) { siri.download(offer) }
+        }
+    }
+
+    private var selectedRow: VoiceRow.ID? {
+        voiceChoice == .custom ? .custom : .voice(selection.voice.id)
+    }
+
+    /// Rows that can't be used don't take the selection.
+    private func select(_ id: VoiceRow.ID?, in rows: [VoiceRow]) {
+        guard let id, let row = rows.first(where: { $0.id == id }), row.usability == .usable else { return }
+        switch row.id {
+        case .custom: choose(.custom)
+        case .voice: if let voice = row.voice { choose(.listed(voice)) }
+        case .offer: break
+        }
+    }
+}
+
+/// One row of the Settings voice table.
+private struct VoiceRow: Identifiable {
+    enum ID: Hashable { case voice(String), offer(String), custom }
+
+    /// Whether the voice can be selected and sampled, and if not, why.
+    enum Usability: Equatable {
+        case usable, needsKey, needsModel, notDownloaded, waiting
+
+        init(_ status: SpeechModelStatus, model: SpeechModel) {
+            switch status {
+            case .ready: self = .usable
+            case .needsKey: self = .needsKey
+            case .needsDownload: self = model == .siri ? .notDownloaded : .needsModel
+            case .checking, .downloading, .unavailable: self = .waiting
+            }
+        }
+
+        var reason: String? {
+            switch self {
+            case .usable: return nil
+            case .needsKey: return "Add the API key above to use this voice."
+            case .needsModel: return "Download Kokoro to use this voice. One download brings every Kokoro voice."
+            case .notDownloaded: return "Not on this Mac yet. Download it to use it."
+            case .waiting: return "Not available yet."
             }
         }
     }
 
-    private func voiceItem(_ voice: SpeechVoice) -> some View {
-        Toggle(voice.displayName, isOn: Binding(get: { selection.voice == voice },
-                                                set: { _ in playback.selectVoice(voice, .silent) }))
+    let id: ID
+    let name: String
+    let variant: String
+    let gender: VoiceGender?
+    /// The voice to select and sample. Nil for a voice that isn't here, and for Custom before an ID is typed.
+    let voice: SpeechVoice?
+    let usability: Usability
+    /// The voice's full description, for its tooltip.
+    let detail: String
+    /// Set when the voice can be, or is being, downloaded. The row then shows the download instead of a play button.
+    var download: Download? = nil
+
+    enum Download {
+        case available(size: String, start: () -> Void)
+        /// The progress is nil while it can't be told.
+        case downloading(TransferProgress?, cancel: () -> Void)
+        case failed(String, retry: () -> Void)
+    }
+
+    var help: String { usability.reason.map { "\(detail)\n\($0)" } ?? detail }
+}
+
+/// A voice's download: a button to start it, then a spinner with the speed and a button to cancel it.
+private struct VoiceDownloadCell: View {
+    let download: VoiceRow.Download
+    let name: String
+
+    var body: some View {
+        switch download {
+        case .available(let size, let start):
+            Button(action: start) { Image(systemName: "arrow.down.circle") }
+                .buttonStyle(.borderless)
+                .help("Download, \(size)")
+                .accessibilityLabel("Download \(name), \(size)")
+        case .downloading(let progress, let cancel):
+            HStack(spacing: 6) {
+                if let progress, progress.received > 0 {
+                    ProgressView(value: progress.fraction).progressViewStyle(.circular).controlSize(.small)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+                Text(progress?.speedText ?? "Downloading…")
+                    .font(.callout)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Button(action: cancel) { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Cancel download")
+                    .accessibilityLabel("Cancel download of \(name)")
+            }
+            .help(progress?.text ?? "Downloading. macOS doesn’t say how far it is.")
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Downloading \(name)")
+            .accessibilityValue(progress?.text ?? "")
+        case .failed(let reason, let retry):
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(reason)
+                Button(action: retry) { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless)
+                    .help("Try again. \(reason)")
+                    .accessibilityLabel("Try downloading \(name) again")
+            }
+        }
+    }
+}
+
+/// Plays a sample of a row's voice, or stops the one playing.
+private struct VoicePlayButton: View {
+    @ObservedObject var preview: VoicePreview
+    let row: VoiceRow
+    let reading: SpeechSelection.Reading
+    let play: (SpeechVoice) -> Void
+
+    private var isThisOne: Bool { row.voice != nil && preview.voice == row.voice }
+
+    var body: some View {
+        if isThisOne, preview.state == .loading || preview.state == .playing {
+            Button(action: preview.stop) {
+                if preview.state == .loading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "stop.fill")
+                }
+            }
+            .buttonStyle(.borderless)
+            .help("Stop")
+            .accessibilityLabel("Stop sample of \(row.name)")
+        } else {
+            Button {
+                if let voice = row.voice { play(voice) }
+            } label: {
+                Image(systemName: "play.fill")
+            }
+            .buttonStyle(.borderless)
+            .disabled(row.usability != .usable || row.voice == nil || reading == .active)
+            .help(playHelp)
+            .accessibilityLabel("Play sample of \(row.name)")
+        }
+    }
+
+    private var playHelp: String {
+        if let reason = row.usability.reason { return reason }
+        if row.voice == nil { return "Type a voice ID below first." }
+        if reading == .active { return "Available when nothing is being read." }
+        return "Play a sample"
     }
 }
 
@@ -121,6 +355,7 @@ private struct CustomVoiceRow: View {
     let submit: (String) -> Outcome
     @State private var text: String
     @State private var outcome = Outcome.accepted
+    @FocusState private var focused: Bool
 
     init(current: SpeechVoice, listed: [SpeechVoice], prompt: String, submit: @escaping (String) -> Outcome) {
         self.prompt = prompt
@@ -132,6 +367,9 @@ private struct CustomVoiceRow: View {
         VStack(alignment: .leading, spacing: 4) {
             TextField("Custom voice", text: $text, prompt: Text(prompt))
                 .autocorrectionDisabled()
+                .focused($focused)
+                // Empty only when Custom was just picked, so the ID can be typed straight away.
+                .onAppear { if text.isEmpty { focused = true } }
                 .onSubmit {
                     let id = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !id.isEmpty else { return }
@@ -165,12 +403,11 @@ enum SpeechModelStatus: Equatable {
     @MainActor
     init(_ siri: SiriSpeech) {
         let hasVoice = siri.voices.contains { !$0.id.isEmpty }
-        switch (siri.availability, siri.download) {
-        case (.unavailable, _): self = .unavailable
+        switch siri.availability {
+        case .unavailable: self = .unavailable
         case _ where hasVoice: self = .ready
-        case (.checking, _): self = .checking
-        case (.available, .downloading): self = .downloading
-        case (.available, _): self = .needsDownload
+        case .checking: self = .checking
+        case .available: self = siri.isDownloading ? .downloading : .needsDownload
         }
     }
 
@@ -229,33 +466,16 @@ private struct SpeechModelRow: View {
     }
 }
 
-/// Plays a short sample of the selected voice.
-private struct VoiceSampleRow: View {
+/// Why a sample didn't play, under the voice table. Empty otherwise.
+private struct VoiceSampleStatus: View {
     @ObservedObject var preview: VoicePreview
     let reading: SpeechSelection.Reading
-    let play: () -> Void
 
     var body: some View {
-        LabeledContent {
-            switch preview.state {
-            case .idle, .failed:
-                Button(action: play) { Label("Play", systemImage: "play.fill") }
-                    .disabled(reading == .active)
-                    .accessibilityLabel("Play voice sample")
-            case .loading, .playing:
-                HStack(spacing: 8) {
-                    if preview.state == .loading { ProgressView().controlSize(.small) }
-                    Button(action: preview.stop) { Label("Stop", systemImage: "stop.fill") }
-                        .accessibilityLabel("Stop voice sample")
-                }
-            }
-        } label: {
-            Text("Sample")
-            if case .failed(let message) = preview.state {
-                Text(message)
-            } else if reading == .active {
-                Text("Available when nothing is being read.")
-            }
+        if case .failed(let message) = preview.state {
+            Text("\(preview.voice?.name ?? "The sample") couldn’t play: \(message)").settingsFooter().foregroundStyle(.red)
+        } else if reading == .active {
+            Text("Samples play when nothing is being read.").settingsFooter()
         }
     }
 }

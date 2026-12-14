@@ -8,6 +8,8 @@ final class VoicePreview: ObservableObject {
     enum State: Equatable { case idle, loading, playing, failed(message: String) }
 
     @Published private(set) var state = State.idle
+    /// The voice being sampled, or whose sample failed. Nil when idle.
+    @Published private(set) var voice: SpeechVoice?
     private var player: SpeechPlayer?
     private var task: Task<Void, Never>?
     private var generation = 0
@@ -37,6 +39,7 @@ final class VoicePreview: ObservableObject {
             }
         }
         player = newPlayer
+        self.voice = voice
         state = .loading
         task = Task { @MainActor [weak self] in
             do {
@@ -67,10 +70,13 @@ final class VoicePreview: ObservableObject {
         player?.stop()
         player = nil
         if state != .idle { state = .idle }
+        if voice != nil { voice = nil }
     }
 
     private func fail(_ error: Error) {
+        let failed = voice
         stop()
+        voice = failed
         state = .failed(message: error.localizedDescription)
         onFailure?(error)
     }

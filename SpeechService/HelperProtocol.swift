@@ -45,6 +45,7 @@ struct VoiceOut: Encodable {
     enum State: String, Encodable { case installed, requested, available }
     enum Timing: String, Encodable { case reported, estimated }
     enum Quality: String, Encodable { case natural, standard }
+    enum Gender: String, Encodable { case female, male, neutral }
     let id: String
     let name: String
     var language: String? = nil
@@ -53,6 +54,9 @@ struct VoiceOut: Encodable {
     var state: State? = nil
     var timing: Timing? = nil
     var quality: Quality? = nil
+    /// The accent the service labels the voice with, such as ElevenLabs' "american".
+    var accent: String? = nil
+    var gender: Gender? = nil
 }
 
 struct OutEvent: Encodable {

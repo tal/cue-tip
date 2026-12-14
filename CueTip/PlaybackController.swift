@@ -157,10 +157,11 @@ final class PlaybackController {
         }
     }
 
-    /// Speaks a sample of the selected voice. Does nothing while an item is being read; starting one ends the sample.
-    func playVoiceSample() {
+    /// Speaks a sample of a voice, the selected one by default. Does nothing while an item is being read; starting one
+    /// ends the sample.
+    func playVoiceSample(_ voice: SpeechVoice? = nil) {
         switch status {
-        case .idle, .failed, .paused: voicePreview.play(storedVoice, rate: storedRate)
+        case .idle, .failed, .paused: voicePreview.play(voice ?? storedVoice, rate: storedRate)
         case .loading, .playing: break
         }
     }

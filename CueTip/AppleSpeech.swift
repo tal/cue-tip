@@ -55,11 +55,24 @@ final class AppleSpeech: SpeechEngine {
                         && !voice.identifier.hasPrefix("com.apple.eloquence."))
             }
             .sorted { ($1.quality.rawValue, $0.name, $0.language) < ($0.quality.rawValue, $1.name, $1.language) }
-            .map { SpeechVoice(model: .apple, id: $0.identifier, displayName: displayName($0, home: language)) }
+            .map {
+                SpeechVoice(model: .apple, id: $0.identifier, displayName: displayName($0, home: language),
+                            name: $0.name, variant: VoiceVariant.describe(language: $0.language), gender: gender(of: $0))
+            }
         // An empty ID asks macOS for its own default.
         let fallback = installed.first { $0.id == preferred?.identifier } ?? installed.first
             ?? SpeechVoice(model: .apple, id: "", displayName: "System Default")
         return (installed.isEmpty ? [fallback] : installed, fallback)
+    }
+
+    /// macOS says "unspecified" for voices it hasn't labelled, which is not the same as neutral.
+    private static func gender(of voice: AVSpeechSynthesisVoice) -> VoiceGender? {
+        switch voice.gender {
+        case .female: return .female
+        case .male: return .male
+        case .unspecified: return nil
+        @unknown default: return nil
+        }
     }
 
     /// The voice's name, with its region when that is not the user's.

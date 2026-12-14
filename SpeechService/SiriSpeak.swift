@@ -179,11 +179,12 @@ func listSiriVoices() async throws {
         let entry = catalog.first { $0.voice.isSame(as: voice) }
         voices.append(VoiceOut(id: voice.id, name: entry?.label ?? voice.name, language: voice.language, size: entry?.size,
                                state: .installed, timing: try await service.timesWords(voice) ? .reported : .estimated,
-                               quality: voice.quality))
+                               quality: voice.quality, gender: entry?.gender))
     }
     for entry in catalog where !installed.contains(where: entry.voice.isSame) {
         voices.append(VoiceOut(id: entry.voice.id, name: entry.label, language: entry.voice.language, size: entry.size,
-                               state: requested.contains(where: entry.voice.isSame) ? .requested : .available))
+                               state: requested.contains(where: entry.voice.isSame) ? .requested : .available,
+                               gender: entry.gender))
     }
     try send(OutEvent(voices: voices))
     try send(OutEvent(status: 200))
@@ -203,7 +204,7 @@ func downloadSiriVoice(_ id: String) async throws {
         }
         for _ in 0..<3 {
             // Sent even when empty: writing it fails, and ends this process, once the app is gone.
-            try send(OutEvent(received: SiriDownloadFolder.receivedBytes()))
+            try send(OutEvent(received: SiriDownloadFolder.receivedBytes(for: voice)))
             try await Task.sleep(nanoseconds: 1_000_000_000)
         }
     }
@@ -215,14 +216,26 @@ enum SiriDownloadFolder {
     private static let path = "/System/Library/AssetsV2/downloadDir"
     private static let voicePrefix = "com_apple_MobileAsset_UAF_Siri_TextToSpeech."
 
-    /// Nil before the download starts, once macOS moves the voice into place, and when several voices are on their way,
-    /// as their folders do not say which is which.
-    static func receivedBytes() -> Int64? {
-        let folders = (try? FileManager.default.contentsOfDirectory(atPath: path))?.filter { $0.hasPrefix(voicePrefix) } ?? []
-        guard folders.count == 1, let folder = folders.first else { return nil }
+    /// The bytes of `voice` that have arrived. Several voices can be on their way at once, and their folders are named by
+    /// hash, so a folder is matched by the asset name in its `Info.plist`, such as
+    /// "com.apple.siri.tts.voice.en_US.en-US-G.natural.premium". Without one, a lone folder is taken to be the voice's.
+    /// Nil before the download starts, once macOS moves the voice into place, and when the folder can't be told.
+    static func receivedBytes(for voice: SiriVoice) -> Int64? {
+        let root = URL(fileURLWithPath: path)
+        let folders = ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [])
+            .filter { $0.hasPrefix(voicePrefix) }.map { root.appendingPathComponent($0) }
+        let marker = ".\(voice.language.replacingOccurrences(of: "-", with: "_")).\(voice.name).".lowercased()
+        let named = folders.map { (folder: $0, asset: assetName(in: $0)) }
+        let folder: URL
+        if let match = named.first(where: { $0.asset?.lowercased().contains(marker) == true }) {
+            folder = match.folder
+        } else if folders.count == 1, named[0].asset == nil {
+            folder = folders[0]
+        } else {
+            return nil
+        }
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileAllocatedSizeKey]
-        let files = FileManager.default.enumerator(at: URL(fileURLWithPath: path).appendingPathComponent(folder),
-                                                   includingPropertiesForKeys: Array(keys))
+        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))
         var bytes: Int64 = 0
         while let file = files?.nextObject() as? URL {
             // The allocated size grows while a file is being written; its length is set only at the end.
@@ -230,6 +243,20 @@ enum SiriDownloadFolder {
             bytes += Int64(values.fileAllocatedSize ?? 0)
         }
         return bytes
+    }
+
+    /// The asset name in the first `Info.plist` within a few levels of `folder`, if there is one yet.
+    private static func assetName(in folder: URL) -> String? {
+        guard let paths = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return nil }
+        while let url = paths.nextObject() as? URL {
+            if paths.level > 3 { paths.skipDescendants(); continue }
+            guard url.lastPathComponent == "Info.plist", let data = try? Data(contentsOf: url),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            else { continue }
+            let properties = plist["MobileAssetProperties"] as? [String: Any]
+            if let name = properties?["AssetSpecifier"] as? String ?? plist["CFBundleName"] as? String { return name }
+        }
+        return nil
     }
 }
 
