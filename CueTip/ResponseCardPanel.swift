@@ -102,9 +102,14 @@ final class ResponseCardPanel: NSPanel {
 
     /// Whether a screen point is on the visible card shape (not its shadow).
     func cardContains(screenPoint point: NSPoint) -> Bool {
-        guard isVisible, alphaValue > 0.01, visibleCardRectOnScreen.contains(point) else { return false }
+        cardPoint(atScreenPoint: point) != nil
+    }
+
+    /// A screen point on the visible card shape, in the card view's coordinates; nil off the card.
+    func cardPoint(atScreenPoint point: NSPoint) -> NSPoint? {
+        guard isVisible, alphaValue > 0.01, visibleCardRectOnScreen.contains(point) else { return nil }
         let local = cardView.convert(convertPoint(fromScreen: point), from: nil)
-        return cardView.containsCardPoint(local)
+        return cardView.containsCardPoint(local) ? local : nil
     }
 
     // MARK: Keys

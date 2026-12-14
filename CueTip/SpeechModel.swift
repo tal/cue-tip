@@ -110,12 +110,20 @@ enum SpeechModel: String, CaseIterable, Sendable {
         }
     }
 
+    /// Whether the saved voice was picked from the list or typed in Settings. Kept apart from the ID, so a listed
+    /// voice that a later version stops offering falls back to the default instead of passing as a typed one.
+    var voiceOriginDefaultsKey: String { "\(voiceDefaultsKey)Origin" }
+
     /// The saved voice, or the engine's default if none is saved or the saved one is no longer offered.
     /// A typed (custom) ID is kept for engines that take them.
     @MainActor
     var savedVoice: SpeechVoice {
-        let id = UserDefaults.standard.string(forKey: voiceDefaultsKey)
-        return engine.voices.first { $0.id == id } ?? id.flatMap(engine.customVoice(id:)) ?? engine.defaultVoice
+        let defaults = UserDefaults.standard
+        guard let id = defaults.string(forKey: voiceDefaultsKey) else { return engine.defaultVoice }
+        if let listed = engine.voices.first(where: { $0.id == id }) { return listed }
+        let origin = defaults.string(forKey: voiceOriginDefaultsKey).flatMap(VoiceOrigin.init(rawValue:))
+        guard origin == .typed else { return engine.defaultVoice }
+        return engine.customVoice(id: id) ?? engine.defaultVoice
     }
 }
 
@@ -139,5 +147,18 @@ struct SpeechVoice: Hashable, Sendable {
 
     var previewText: String { "Hi, I'm \(spokenName). This is how I sound." }
 
-    func save() { UserDefaults.standard.set(id, forKey: model.voiceDefaultsKey) }
+    /// The model's voices for a picker, plus this one if it was typed: a picker needs an item for its selection.
+    @MainActor var pickerVoices: [SpeechVoice] {
+        let voices = model.engine.voices
+        return voices.contains(self) ? voices : voices + [self]
+    }
+
+    @MainActor func save() {
+        let origin: VoiceOrigin = model.engine.voices.contains(self) ? .listed : .typed
+        UserDefaults.standard.set(id, forKey: model.voiceDefaultsKey)
+        UserDefaults.standard.set(origin.rawValue, forKey: model.voiceOriginDefaultsKey)
+    }
 }
+
+/// Whether a saved voice was picked from the engine's list or typed in Settings (`SpeechEngine.customVoice(id:)`).
+private enum VoiceOrigin: String { case listed, typed }

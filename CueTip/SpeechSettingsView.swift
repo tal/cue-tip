@@ -88,8 +88,7 @@ struct SpeechSettingsView: View {
     /// A `Picker` cannot hold a submenu, so a model that needs one gets a menu of checkmarked items.
     @ViewBuilder private var voicePicker: some View {
         let others = selection.voices.filter { $0.placement == .submenu }
-        // A typed voice isn't in the model's list, but the picker must have an item for the selection.
-        let shown = selection.voices.contains(selection.voice) ? selection.voices : selection.voices + [selection.voice]
+        let shown = selection.voice.pickerVoices
         if others.isEmpty {
             Picker("Voice", selection: Binding(get: { selection.voice }, set: { playback.selectVoice($0, .silent) })) {
                 ForEach(shown, id: \.self) { voice in

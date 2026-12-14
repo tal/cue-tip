@@ -156,8 +156,8 @@ final class ResponseCardView: NSView {
         body.cell?.truncatesLastVisibleLine = true
         body.isHidden = true
 
-        // Top left, over the bands, like a macOS notification's close button. Shown while the card is open.
-        dismissButton.isHidden = true
+        // Top left, over the bands, like a macOS notification's close button. Shown on tucked cards too, inside the
+        // peek, and hovering it doesn't expand the card, so it can be clicked without the card sliding out from under it.
         dismissButton.onDismiss = { [weak self] dismissal in self?.onDismiss?(dismissal) }
         addSubview(dismissButton)
 
@@ -230,7 +230,6 @@ final class ResponseCardView: NSView {
         headerLeft.isHidden = !expanded
         headerRight.isHidden = !expanded
         body.isHidden = !expanded
-        dismissButton.isHidden = !expanded
         glass?.hover = expanded ? .inside : .outside
     }
 
@@ -285,8 +284,21 @@ final class ResponseCardView: NSView {
         guard let superview else { return nil }
         let local = convert(point, from: superview)
         guard containsCardPoint(local) else { return nil }
-        if !dismissButton.isHidden, dismissButton.frame.insetBy(dx: -3, dy: -3).contains(local) { return dismissButton }
-        return self
+        return dismissButtonContains(local) ? dismissButton : self
+    }
+
+    /// On the × button or just around it (point in this view's coordinates).
+    private func dismissButtonContains(_ point: NSPoint) -> Bool {
+        dismissButton.frame.insetBy(dx: -3, dy: -3).contains(point)
+    }
+
+    /// The card's top-left corner around the ×, band included: the path a pointer takes to the ×. Hovering here
+    /// never expands a tucked card (point in this view's coordinates). Sized from the × and stopping short of the
+    /// project icon, so resting on the icon still expands the card.
+    func dismissZoneContains(_ point: NSPoint) -> Bool {
+        let button = dismissButton.frame
+        let margin = min(6, Self.padLeft - button.maxX - 1)
+        return NSRect(x: 0, y: 0, width: button.maxX + margin, height: button.maxY + margin).contains(point)
     }
 
     /// Inside the rounded card shape (point in this view's coordinates).

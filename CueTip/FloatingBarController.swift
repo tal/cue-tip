@@ -363,9 +363,10 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private func refreshVoice() {
         let current = playback.voice
         Self.fill(modelPopUp, with: SpeechModel.allCases, selecting: current.model, title: \.displayName)
-        let voices = current.model.engine.voices
+        let voices = current.pickerVoices
         // A pop-up can only show an item of its own menu, so the current voice is always listed there.
-        Self.fill(voicePopUp, with: voices.filter { $0.placement == .top || $0 == current }, selecting: current, title: \.displayName)
+        Self.fill(voicePopUp, with: voices.filter { $0.placement == .top || $0 == current }, selecting: current,
+                  title: \.displayName)
         addOtherVoices(voices.filter { $0.placement == .submenu }, current: current)
     }
 

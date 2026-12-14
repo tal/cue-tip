@@ -59,6 +59,13 @@ final class ResponseStackController {
     private static let reflowDuration: TimeInterval = 0.45
     private static let fadeDuration: TimeInterval = 0.3
     private static let ageRefreshInterval: TimeInterval = 20
+    /// Hover intent: a tucked card expands once the pointer has rested on it this long…
+    private static let hoverRestDelay: TimeInterval = 0.12
+    /// …or after this long on it even if the pointer keeps drifting.
+    private static let hoverMaxDelay: TimeInterval = 0.4
+    /// An open card stays open this long after the pointer leaves it, so crossing the gap to the next card hands
+    /// off instantly instead of collapsing and then waiting for hover intent.
+    private static let collapseGrace: TimeInterval = 0.15
     /// "Clear All and Pause": how long new responses arrive without a card.
     static let pauseDuration: TimeInterval = 5 * 60
     private static let slideTiming = CAMediaTimingFunction(controlPoints: 0.22, 0.9, 0.26, 1)
@@ -108,6 +115,14 @@ final class ResponseStackController {
     private var textCache: [UUID: TextCache] = [:]
     private var focusedID: UUID?
     private var hoveredID: UUID?
+    /// A hover change waiting on its delay: expanding a tucked card (`target` set) or collapsing (`target` nil).
+    private struct PendingHover {
+        let target: UUID?
+        /// A tucked card expands by this time even while the pointer keeps drifting.
+        let deadline: Date
+        let timer: Timer
+    }
+    private var pendingHover: PendingHover?
     /// Items cleared with the × button. They stay in the store; a card comes back only after the item is played
     /// again (e.g. opened from the queue window and paused partway).
     private var dismissed: Set<UUID> = []
@@ -202,6 +217,7 @@ final class ResponseStackController {
         expiryTimer = nil
         pauseTimer?.invalidate()
         pauseTimer = nil
+        cancelPendingHover()
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
         globalMouseMonitor = nil
@@ -323,11 +339,7 @@ final class ResponseStackController {
         pauseTimer?.invalidate()
         let until = Date().addingTimeInterval(duration)
         pausedUntil = until
-        let timer = Timer(fire: until, interval: 0, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.resumeCards() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        pauseTimer = timer
+        pauseTimer = Self.oneShot(at: until) { [weak self] in self?.resumeCards() }
     }
 
     /// Ends a "Clear All and Pause" early (menu bar) or on time. Responses that arrived meanwhile stay cleared.
@@ -396,11 +408,7 @@ final class ResponseStackController {
         guard let oldest, let lifetime = linger.lifetime, clock.presence == .here else { return }
         let now = Date()
         let deadline = now.addingTimeInterval(lifetime - clock.elapsed(since: oldest.createdAt, now: now))
-        let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sync() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        expiryTimer = timer
+        expiryTimer = Self.oneShot(at: deadline) { [weak self] in self?.sync() }
     }
 
     private func sync() {
@@ -496,22 +504,67 @@ final class ResponseStackController {
         }
     }
 
-    /// Give the expanded card first claim on the pointer because it can cover other cards.
-    private func pointerMoved() {
-        let point = NSEvent.mouseLocation
+    private enum PointerUpdate { case moved, settled }
+
+    /// Moves of the pointer change the hovered card through `PendingHover` delays; `.settled` (a delay running out)
+    /// applies the change at once. Delays: none from one open card to another, `collapseGrace` off the cards, and
+    /// for a tucked card `hoverRestDelay` of rest, at most `hoverMaxDelay`, so passing over it on the way to the ×
+    /// doesn't expand it.
+    private func pointerMoved(_ update: PointerUpdate = .moved) {
+        let target = hoverTarget(at: NSEvent.mouseLocation)
+        guard focusedID == nil, target != hoveredID else { cancelPendingHover(); return }
+        let now = Date()
+        let delay: TimeInterval
+        switch (update, target, hoveredID) {
+        case (.settled, _, _), (.moved, .some, .some): delay = 0
+        case (.moved, .none, _): delay = Self.collapseGrace
+        case (.moved, .some, .none): delay = Self.hoverRestDelay
+        }
+        guard delay > 0 else {
+            cancelPendingHover()
+            hoveredID = target
+            layout(.animated)
+            return
+        }
+        if let pending = pendingHover, pending.target == target {
+            // Still drifting toward the same card: restart the rest delay, up to its deadline. A collapse keeps its time.
+            if target != nil { pending.timer.fireDate = min(now.addingTimeInterval(delay), pending.deadline) }
+            return
+        }
+        cancelPendingHover()
+        let deadline = now.addingTimeInterval(target == nil ? delay : Self.hoverMaxDelay)
+        let timer = Self.oneShot(at: min(now.addingTimeInterval(delay), deadline)) { [weak self] in
+            self?.pointerMoved(.settled)
+        }
+        pendingHover = PendingHover(target: target, deadline: deadline, timer: timer)
+    }
+
+    /// Routes mouse events to the card under the pointer and returns the card that should be hovered there: nil off
+    /// the cards, and nil in a tucked card's × zone, so the × doesn't slide out from under the pointer.
+    /// The expanded card has first claim on the pointer because it can cover other cards.
+    private func hoverTarget(at point: NSPoint) -> UUID? {
         let expandedID = focusedID ?? hoveredID
-        let hitID: UUID?
-        if let expandedID, cards[expandedID]?.panel.cardContains(screenPoint: point) == true {
-            hitID = expandedID
-        } else {
-            hitID = order.first { cards[$0]?.panel.cardContains(screenPoint: point) == true }
+        var hit: (id: UUID, local: NSPoint)?
+        for id in [expandedID].compactMap({ $0 }) + order {
+            if let local = cards[id]?.panel.cardPoint(atScreenPoint: point) { hit = (id, local); break }
         }
         for (id, card) in cards {
-            card.panel.ignoresMouseEvents = id != hitID
+            card.panel.ignoresMouseEvents = id != hit?.id
         }
-        guard focusedID == nil, hoveredID != hitID else { return }
-        hoveredID = hitID
-        layout(.animated)
+        guard let hit, let card = cards[hit.id] else { return nil }
+        if hit.id != expandedID, card.panel.cardView.dismissZoneContains(hit.local) { return nil }
+        return hit.id
+    }
+
+    private func cancelPendingHover() {
+        pendingHover?.timer.invalidate()
+        pendingHover = nil
+    }
+
+    private static func oneShot(at date: Date, _ body: @escaping @MainActor () -> Void) -> Timer {
+        let timer = Timer(fire: date, interval: 0, repeats: false) { _ in MainActor.assumeIsolated { body() } }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
     }
 
     // MARK: Layout
