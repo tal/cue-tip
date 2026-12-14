@@ -33,8 +33,24 @@ protocol SpeechEngine: AnyObject {
     var voices: [SpeechVoice] { get }
     /// Used until the user picks one.
     var defaultVoice: SpeechVoice { get }
+    /// Whether the user may type a voice ID that `voices` doesn't list.
+    var customVoices: CustomVoiceSupport { get }
+
+    /// A voice for an ID the user typed, or nil if this engine can't use it. Listed IDs are fine too.
+    func customVoice(id: String) -> SpeechVoice?
 
     func stream(_ text: String, voice: SpeechVoice, onEvent: @MainActor (SpeechEvent) throws -> Void) async throws
+}
+
+enum CustomVoiceSupport: Equatable {
+    /// `prompt` is the placeholder of the field the ID is typed into.
+    case accepted(prompt: String)
+    case unsupported
+}
+
+extension SpeechEngine {
+    var customVoices: CustomVoiceSupport { .unsupported }
+    func customVoice(id: String) -> SpeechVoice? { nil }
 }
 
 extension Notification.Name {

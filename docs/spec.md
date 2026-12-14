@@ -27,7 +27,7 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 | Enqueue signal | A short, subtle sound. No notification and no badge. |
 | Other sources | Global hotkey to read the selection, clipboard, and a paste box in the window |
 | Playback controls | Play/pause, skip and stop, global hotkeys, speed control |
-| Voice | Picker (Settings and floating bar), remembered per speech model. Inworld: Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia, Sarah; `inworld-tts-2`. Inworld Flash: the same voices; `inworld-tts-2-flash`. Added 2026-12-09. |
+| Voice | Picker (Settings and floating bar), remembered per speech model. Inworld: Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia, Sarah, or any voice ID typed in Settings → Custom voice (letters, digits, `_`, `-`, up to 128 bytes; the helper checks the same shape instead of an allowlist, added 2026-12-14); `inworld-tts-2`. Inworld Flash: the same voices; `inworld-tts-2-flash`. Added 2026-12-09. |
 | Word timing | Word timestamps from the speech model, in seconds from the start of each request's audio |
 
 ## Components

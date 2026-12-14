@@ -32,6 +32,15 @@ struct SpeechSettingsView: View {
             Section {
                 setupRow
                 voicePicker.disabled(status(of: model) != .ready)
+                if case .accepted(let prompt) = model.engine.customVoices {
+                    CustomVoiceRow(current: selection.voice, listed: selection.voices, prompt: prompt) { id in
+                        guard let voice = model.engine.customVoice(id: id) else { return .rejected }
+                        playback.selectVoice(voice, .silent)
+                        return .accepted
+                    }
+                    .id(model)  // A fresh field per model, so one model's ID doesn't carry over to the other.
+                    .disabled(status(of: model) != .ready)
+                }
                 VoiceSampleRow(preview: playback.voicePreview, reading: selection.reading, play: playback.playVoiceSample)
                     .disabled(status(of: model) != .ready)
             } header: {
@@ -79,9 +88,11 @@ struct SpeechSettingsView: View {
     /// A `Picker` cannot hold a submenu, so a model that needs one gets a menu of checkmarked items.
     @ViewBuilder private var voicePicker: some View {
         let others = selection.voices.filter { $0.placement == .submenu }
+        // A typed voice isn't in the model's list, but the picker must have an item for the selection.
+        let shown = selection.voices.contains(selection.voice) ? selection.voices : selection.voices + [selection.voice]
         if others.isEmpty {
             Picker("Voice", selection: Binding(get: { selection.voice }, set: { playback.selectVoice($0, .silent) })) {
-                ForEach(selection.voices, id: \.self) { voice in
+                ForEach(shown, id: \.self) { voice in
                     Text(voice.displayName).tag(voice)
                 }
             }
@@ -100,6 +111,41 @@ struct SpeechSettingsView: View {
     private func voiceItem(_ voice: SpeechVoice) -> some View {
         Toggle(voice.displayName, isOn: Binding(get: { selection.voice == voice },
                                                 set: { _ in playback.selectVoice(voice, .silent) }))
+    }
+}
+
+/// A field for a voice ID the model's list doesn't have, such as a cloned voice. Pressing Return selects it.
+private struct CustomVoiceRow: View {
+    enum Outcome { case accepted, rejected }
+
+    let prompt: String
+    let submit: (String) -> Outcome
+    @State private var text: String
+    @State private var outcome = Outcome.accepted
+
+    init(current: SpeechVoice, listed: [SpeechVoice], prompt: String, submit: @escaping (String) -> Outcome) {
+        self.prompt = prompt
+        self.submit = submit
+        _text = State(initialValue: listed.contains(current) ? "" : current.id)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField("Custom voice", text: $text, prompt: Text(prompt))
+                .autocorrectionDisabled()
+                .onSubmit {
+                    let id = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !id.isEmpty else { return }
+                    outcome = submit(id)
+                }
+                .onChange(of: text) { outcome = .accepted }
+            switch outcome {
+            case .accepted:
+                Text("Any voice from your account, such as a cloned one. Press Return to use it.").settingsFooter()
+            case .rejected:
+                Text("Voice IDs use only letters, digits, “_” and “-”.").settingsFooter().foregroundStyle(.red)
+            }
+        }
     }
 }
 

@@ -4,9 +4,16 @@ import Foundation
 // increasing across upstream messages (0.0 -> 0.2 -> 0.4 -> 1.05 -> ... -> 7.54 s) and never reset near 0, so they
 // are measured from the start of this request's audio, as the protocol wants. Inworld also emits whitespace-only and empty
 // tokens as "words"; consumers must tolerate them.
-// Mirrors the app's list (CueTip/InworldSpeech.swift). A missing voice means the default.
-private let allowedVoices: Set<String> = ["Aoife", "Evelyn", "Heather", "Indi", "Joanne", "Seraphine", "Tahlia", "Sarah"]
+// The app offers a list of voices (CueTip/InworldSpeech.swift) plus any voice ID the user types, such as a cloned
+// voice, so the helper checks only the ID's shape. Same rule as `InworldSpeech.isValidVoiceID`. A missing voice means
+// the default.
 private let defaultVoice = "Aoife"
+
+private func isValidInworldVoiceID(_ id: String) -> Bool {
+    (1...128).contains(id.utf8.count) && id.unicodeScalars.allSatisfy {
+        ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "-"
+    }
+}
 private let rewriteLimit = 400_000
 private let anthropicModel = "claude-haiku-5-5"
 
@@ -299,7 +306,7 @@ do {
     case "speak", "speak.inworldflash":
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
         let voice = envelope.voice ?? defaultVoice
-        guard allowedVoices.contains(voice) else { fail(400, "unknown voice") }
+        guard isValidInworldVoiceID(voice) else { fail(400, "invalid voice ID") }
         try await speak(text, voice: voice, model: envelope.op == "speak" ? .tts2 : .flash, apiKey: envelope.apiKey)
     case "speak.cartesia":
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }

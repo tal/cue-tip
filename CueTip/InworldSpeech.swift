@@ -9,10 +9,25 @@ final class InworldSpeech: SpeechEngine {
     /// The helper's limit (SpeechService/HelperProtocol.swift). Above `chunkLimit`, which leaves room for steering tags.
     static let maxUTF16PerRequest = 4_000
 
-    /// IDs are Inworld voice IDs; the speech helper keeps its own copy of this list as an allowlist
-    /// (SpeechService/main.swift).
+    /// IDs are Inworld voice IDs. Any other well-formed ID can be typed in Settings (`customVoice(id:)`), such as a
+    /// cloned voice; the speech helper checks the same shape (SpeechService/main.swift).
     let voices: [SpeechVoice]
     var defaultVoice: SpeechVoice { voices[0] }
+    let customVoices = CustomVoiceSupport.accepted(prompt: "Inworld voice ID")
+
+    func customVoice(id: String) -> SpeechVoice? {
+        let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let listed = voices.first(where: { $0.id == id }) { return listed }
+        guard Self.isValidVoiceID(id) else { return nil }
+        return SpeechVoice(model: model, id: id, displayName: id)
+    }
+
+    /// Letters, digits, `_` and `-`, up to 128 bytes: the shape of Inworld's voice IDs, cloned ones included.
+    nonisolated static func isValidVoiceID(_ id: String) -> Bool {
+        (1...128).contains(id.utf8.count) && id.unicodeScalars.allSatisfy {
+            ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "-"
+        }
+    }
 
     private let model: SpeechModel
     private let op: String

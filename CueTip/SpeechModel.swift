@@ -111,10 +111,11 @@ enum SpeechModel: String, CaseIterable, Sendable {
     }
 
     /// The saved voice, or the engine's default if none is saved or the saved one is no longer offered.
+    /// A typed (custom) ID is kept for engines that take them.
     @MainActor
     var savedVoice: SpeechVoice {
         let id = UserDefaults.standard.string(forKey: voiceDefaultsKey)
-        return engine.voices.first { $0.id == id } ?? engine.defaultVoice
+        return engine.voices.first { $0.id == id } ?? id.flatMap(engine.customVoice(id:)) ?? engine.defaultVoice
     }
 }
 
