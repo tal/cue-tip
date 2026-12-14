@@ -16,9 +16,13 @@ final class CartesiaSpeech: SpeechEngine {
         ("ef191366-f52f-447a-a398-ed8c0f2943a1", "Archie"),
     ].map { SpeechVoice(model: .cartesia, id: $0.0, displayName: $0.1) }
     var defaultVoice: SpeechVoice { voices[0] }
+    /// `generation_config.speed` on Sonic-3 and later (https://docs.cartesia.ai/build-with-cartesia/sonic-3/volume-speed-emotion).
+    /// Cartesia treats it as guidance rather than an exact multiple, and Professional Voice Clones ignore it.
+    let speedRange: ClosedRange<Float>? = 0.6...1.5
 
-    func stream(_ text: String, voice: SpeechVoice, onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
-        let request = HelperRequest(op: "speak.cartesia", voice: voice.id, text: text, apiKey: APIKey.cartesia.savedValue)
+    func stream(_ text: String, voice: SpeechVoice, speed: Float,
+                onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
+        let request = HelperRequest(op: "speak.cartesia", voice: voice.id, speed: speed, text: text, apiKey: APIKey.cartesia.savedValue)
         try await SpeechHelper.speak(request, audio: { .pcm16($0, sampleRate: Self.sampleRate) }, onEvent: onEvent)
     }
 }

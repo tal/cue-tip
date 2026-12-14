@@ -16,6 +16,9 @@ final class ElevenLabsSpeech: SpeechEngine {
     private static let fallbackVoice = SpeechVoice(model: .elevenLabs, id: "JBFqnCBsd6RMkjVDRZzb", displayName: "Default")
 
     private(set) var voices: [SpeechVoice]
+    /// `voice_settings.speed`. The API reference gives no bounds. VERIFIED with live calls on 2026-12-14: 0.7 and 1.2
+    /// work, 0.6 and 1.3 are rejected with HTTP 400.
+    let speedRange: ClosedRange<Float>? = 0.7...1.2
     var defaultVoice: SpeechVoice { voices[0] }
 
     /// The saved key the last list request used, so a change to anything else in `UserDefaults` does not start another.
@@ -35,8 +38,9 @@ final class ElevenLabsSpeech: SpeechEngine {
         refreshVoicesIfKeyChanged()
     }
 
-    func stream(_ text: String, voice: SpeechVoice, onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
-        let request = HelperRequest(op: "speak.elevenlabs", voice: voice.id, text: text, apiKey: APIKey.elevenLabs.savedValue)
+    func stream(_ text: String, voice: SpeechVoice, speed: Float,
+                onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
+        let request = HelperRequest(op: "speak.elevenlabs", voice: voice.id, speed: speed, text: text, apiKey: APIKey.elevenLabs.savedValue)
         try await SpeechHelper.speak(request, audio: { .pcm16($0, sampleRate: Self.sampleRate) }, onEvent: onEvent)
         // The service can be reached and takes the key, so a list that failed before may work now.
         if case .failed = listRequest {

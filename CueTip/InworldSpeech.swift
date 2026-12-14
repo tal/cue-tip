@@ -14,6 +14,9 @@ final class InworldSpeech: SpeechEngine {
     let voices: [SpeechVoice]
     var defaultVoice: SpeechVoice { voices[0] }
     let customVoices = CustomVoiceSupport.accepted(prompt: "Inworld voice ID")
+    /// `audioConfig.speakingRate` takes 0.5 to 1.5; Inworld recommends staying above 0.8 for quality
+    /// (https://docs.inworld.ai/api-reference/ttsAPI/texttospeech/synthesize-speech).
+    let speedRange: ClosedRange<Float>? = 0.8...1.5
 
     func customVoice(id: String) -> SpeechVoice? {
         let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,7 +43,8 @@ final class InworldSpeech: SpeechEngine {
         }
     }
 
-    func stream(_ text: String, voice: SpeechVoice, onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
+    func stream(_ text: String, voice: SpeechVoice, speed: Float,
+                onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
         let spoken: String
         switch model.outputControl {
         case .steeringTags: spoken = text
@@ -48,7 +52,7 @@ final class InworldSpeech: SpeechEngine {
         case .soundTags: spoken = SpeechMarkup.render(text, cues: [], in: NSRange(location: 0, length: text.utf16.count))
         case .emotionPresets, .none: spoken = text
         }
-        let request = HelperRequest(op: op, voice: voice.id, text: spoken, apiKey: APIKey.inworld.savedValue)
+        let request = HelperRequest(op: op, voice: voice.id, speed: speed, text: spoken, apiKey: APIKey.inworld.savedValue)
         try await SpeechHelper.speak(request, audio: { .mp3($0) }) { event in
             // Inworld times each steering tag as a word. The text on screen has none, and the only brackets sent are tags.
             if case .words(let words) = event {

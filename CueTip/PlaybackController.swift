@@ -74,7 +74,7 @@ final class PlaybackController {
     static let itemIDKey = "itemID"
 
     static let minRate: Float = 0.75
-    static let maxRate: Float = 2.0
+    static let maxRate: Float = 3.0
     static let rateStep: Float = 0.25
     static let rateDefaultsKey = "playbackRate"
     static let chunkLimit = 3_500
@@ -503,7 +503,12 @@ final class PlaybackController {
         case .steeringTags: request = chunk.steered ?? chunk.text
         case .soundTags, .emotionPresets, .none: request = chunk.text
         }
-        try await voice.model.engine.stream(request, voice: voice) { [weak self] event in
+        // The engine does as much of the rate as it can; the player does the rest. A later change of rate applies to
+        // this request's audio through the player, and to the requests after it through the engine as well.
+        let engine = voice.model.engine
+        let speed = engine.speed(for: storedRate)
+        player.beginRequest(speed: speed)
+        try await engine.stream(request, voice: voice, speed: speed) { [weak self] event in
             guard let self, token == self.generation else { throw CancellationError() }
             switch event {
             case .audio(let audio):

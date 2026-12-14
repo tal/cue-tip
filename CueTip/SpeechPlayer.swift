@@ -29,6 +29,10 @@ private enum PlayerLifecycle { case active, stopped, drained }
 ///
 /// Playback speed uses the AudioQueue time-pitch unit (spectral algorithm), so `rate` changes apply
 /// live and keep pitch. `currentTime` is reported in media seconds (audio consumed, independent of rate).
+///
+/// An engine may already have spoken faster or slower than normal (`beginRequest(speed:)`). The queue then plays that
+/// request's audio at `rate / speed`, switching as each request begins to be heard, so the listener hears `rate`
+/// throughout, also when a request at another speed follows (a change of rate, or the fallback taking over).
 final class SpeechPlayer {
     /// What the AudioQueue is doing.
     ///
@@ -73,13 +77,20 @@ final class SpeechPlayer {
     var enqueuedDuration: TimeInterval { runEnd + Double(held.count) / Self.bytesPerSecond }
 
     private var storedRate: Float = 1.0
+    /// The speed the listener hears, as a multiple of each voice's normal speed.
     var rate: Float {
         get { storedRate }
         set {
             storedRate = newValue
-            if let queue { AudioQueueSetParameter(queue, kAudioQueueParam_PlayRate, newValue) }
+            applyPlayRate()
         }
     }
+
+    /// Where each run of requests at one speed begins on the timeline, in order. Empty means everything is at 1.
+    private var speeds: [(start: TimeInterval, speed: Float)] = []
+    /// Polls for the playhead reaching the next entry of `speeds`. Runs only while one is ahead.
+    private var speedTimer: Timer?
+    private var appliedPlayRate: Float = 1.0
 
     init() throws {
         var format = SpeechAudioDecoder.outputFormat.streamDescription.pointee
@@ -107,7 +118,20 @@ final class SpeechPlayer {
 
     deinit {
         tailTimer?.invalidate()
+        speedTimer?.invalidate()
         if let queue { AudioQueueDispose(queue, true) }
+    }
+
+    /// Starts a request whose audio the engine speaks at `speed` times its normal speed. Call it before the request's
+    /// first `append`, after the previous request's `endRequest()`. Without it, a request continues the last one's speed.
+    func beginRequest(speed: Float) {
+        guard lifecycle == .active else { return }
+        let start = enqueuedDuration
+        // A request that delivered nothing leaves an entry where this one begins.
+        if let last = speeds.last, last.start >= start { speeds.removeLast() }
+        if (speeds.last?.speed ?? 1) != speed { speeds.append((start, speed)) }
+        applyPlayRate()
+        watchSpeedChanges()
     }
 
     /// Adds a slice of the current request's audio.
@@ -158,6 +182,7 @@ final class SpeechPlayer {
         onDrained = nil
         onFailure = nil
         stopTailTimer()
+        stopSpeedTimer()
         releaseQueue()
     }
 
@@ -233,7 +258,7 @@ final class SpeechPlayer {
         held = Data()
         try handToQueue(pcm)
         // Stopping a queue can reset its parameters.
-        AudioQueueSetParameter(queue, kAudioQueueParam_PlayRate, storedRate)
+        applyPlayRate()
         try check(AudioQueueStart(queue, nil))
         output = .flowing
         startState = .started
@@ -292,6 +317,7 @@ final class SpeechPlayer {
 
     private func drained() {
         lifecycle = .drained
+        stopSpeedTimer()
         releaseQueue()
         onDrained?()
     }
@@ -299,6 +325,38 @@ final class SpeechPlayer {
     private func stopTailTimer() {
         tailTimer?.invalidate()
         tailTimer = nil
+    }
+
+    // MARK: Speed
+
+    /// The queue's rate for the audio being heard: what makes up the difference between its speed and `rate`.
+    private var playRate: Float {
+        let time = currentTime
+        let speed = speeds.last { $0.start <= time }?.speed ?? 1
+        return storedRate / speed
+    }
+
+    private func applyPlayRate() {
+        guard let queue else { return }
+        appliedPlayRate = playRate
+        AudioQueueSetParameter(queue, kAudioQueueParam_PlayRate, appliedPlayRate)
+    }
+
+    private func watchSpeedChanges() {
+        guard speedTimer == nil, speeds.contains(where: { $0.start > currentTime }) else { return }
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.checkSpeed() }
+        RunLoop.main.add(timer, forMode: .common)
+        speedTimer = timer
+    }
+
+    private func checkSpeed() {
+        if playRate != appliedPlayRate { applyPlayRate() }
+        if !speeds.contains(where: { $0.start > currentTime }) { stopSpeedTimer() }
+    }
+
+    private func stopSpeedTimer() {
+        speedTimer?.invalidate()
+        speedTimer = nil
     }
 
     private func check(_ status: OSStatus) throws {

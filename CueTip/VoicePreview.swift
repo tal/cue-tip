@@ -40,7 +40,10 @@ final class VoicePreview: ObservableObject {
         state = .loading
         task = Task { @MainActor [weak self] in
             do {
-                try await voice.model.engine.stream(voice.previewText, voice: voice) { [weak self] event in
+                let engine = voice.model.engine
+                let speed = engine.speed(for: rate)
+                newPlayer.beginRequest(speed: speed)
+                try await engine.stream(voice.previewText, voice: voice, speed: speed) { [weak self] event in
                     guard let self, token == self.generation else { throw CancellationError() }
                     if case .audio(let audio) = event {
                         try newPlayer.append(audio)

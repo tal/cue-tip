@@ -100,7 +100,7 @@ struct QueueItem {
 ### 5. Playback
 
 - Streaming MP3 from Inworld, via the existing `SpeechService` helper. Since 2026-12-11 every speech model feeds `SpeechPlayer`, which takes MP3 or PCM.
-- **Speed control:** about 0.75× to 2×, applied by the player (AudioQueue time-pitch), so it works the same for every speech model and changes at once.
+- **Speed control:** 0.75× to 3×. Models with a speed setting (Inworld, Cartesia, ElevenLabs, Kokoro) are asked for as much of it as their range allows, and the player (AudioQueue time-pitch) plays each request's audio at the rate divided by the speed it was made at. A change applies at once through the player; requests after it are made at the new speed.
 - **Fallback:** when the selected model fails, the System Voice speaks from the first word that had not arrived, and the window shows which model failed and why. The saved model does not change. Stop, skip, pause and seek never trigger it. If the System Voice fails too, playback stops with an error; there is no second fallback.
 - **Auto-advance (setting, default off):** with it off, playback stops when the item ends. With it on, a natural finish (not skip or stop) opens the oldest unplayed item, else the oldest paused one. It is driven by its own natural-finish event.
 - Changing the item, the text version or the rewrite mode cancels the current stream. This is the current behavior.
@@ -159,7 +159,7 @@ struct QueueItem {
 | Sandbox vs. reading the selection | The Accessibility API (`AXUIElement`) is not available to sandboxed apps. Reading the selection may require dropping the sandbox or using a simulated ⌘C plus the pasteboard. Decide before building. |
 | Socket path length | `sun_path` is limited to 104 bytes. The container path is close to that limit for long usernames. A short symlink or `$TMPDIR` may be needed. |
 | Hotkey defaults | Choose the bindings and check them for conflicts. A settings UI may come later. |
-| Speed | Decided: local time-stretch, which is instant and works for every speech model. Inworld `speakingRate` would need a new request on each change. |
+| Speed | Decided (2026-12-14): each model's own speed setting within its range, and local time-stretch for the rest. The player tracks the speed of each request's audio, so a change needs no new request. |
 | Key UI | A future Settings pane, probably backed by the Keychain, will replace `.env`. |
 | Summary threshold | Summary is on demand only. There is no automatic length threshold in v1. |
 

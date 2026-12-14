@@ -13,9 +13,12 @@ private struct CartesiaRequest: Encodable {
         let encoding = "pcm_s16le"
         let sample_rate = 24_000
     }
+    /// Sent only for a speed other than 1.
+    struct GenerationConfig: Encodable { let speed: Double }
     let model_id = "sonic-3.6"
     let transcript: String
     let voice: Voice
+    let generation_config: GenerationConfig?
     let language = "en"
     let output_format = OutputFormat()
     let add_timestamps = true
@@ -107,7 +110,7 @@ func cartesiaErrorCode(_ body: Data) -> String? {
 }
 
 /// Sends 16-bit little-endian mono PCM at 24 kHz as `audio` events, word times as `words` events, then status 200.
-func speakCartesia(_ text: String, voice: String, apiKey: String?) async throws {
+func speakCartesia(_ text: String, voice: String, speed: Double, apiKey: String?) async throws {
     guard let key = credential(named: "CARTESIA_API_KEY", supplied: apiKey) else {
         fail(428, "CARTESIA_API_KEY is not set")
     }
@@ -118,7 +121,8 @@ func speakCartesia(_ text: String, voice: String, apiKey: String?) async throws 
     request.setValue("2026-08-14", forHTTPHeaderField: "Cartesia-Version")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-    request.httpBody = try JSONEncoder().encode(CartesiaRequest(transcript: text, voice: .init(id: voice)))
+    request.httpBody = try JSONEncoder().encode(CartesiaRequest(
+        transcript: text, voice: .init(id: voice), generation_config: speed == 1 ? nil : .init(speed: speed)))
 
     try await relaySpeech(request, decoder: CartesiaDecoder(), errorCode: cartesiaErrorCode)
 }

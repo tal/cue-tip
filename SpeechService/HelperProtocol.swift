@@ -1,7 +1,8 @@
 import Foundation
 
 // MARK: - Protocol v3
-// stdin: one JSON envelope {op, text, mode?, control?, voice?, apiKey?} then EOF.
+// stdin: one JSON envelope {op, text, mode?, control?, voice?, speed?, apiKey?} then EOF. `speed` is a multiple of the
+// voice's normal speed for speak ops, already inside the provider's range (the app's `SpeechEngine.speedRange`); missing is 1.
 // stdout: NDJSON events {audio}, {words}, {text}, {received} (bytes of a voice download so far), terminal {status, message?}.
 // Word times are seconds from the start of this request's audio, whatever the provider's own convention.
 // The app turns a status into the sentence the user sees (CueTip/SpeechHelper.swift): 401/403 rejected key, 428 missing
@@ -16,6 +17,7 @@ struct Envelope: Decodable {
     /// For rewrites: what the selected speech model supports. Missing means `.steeringTags`.
     let control: OutputControl?
     let voice: String?
+    let speed: Double?
     let apiKey: String?
 }
 

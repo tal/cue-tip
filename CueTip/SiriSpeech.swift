@@ -68,7 +68,8 @@ final class SiriSpeech: SpeechEngine, ObservableObject {
         return voices.min { rank($0) < rank($1) } ?? Self.noVoice
     }
 
-    func stream(_ text: String, voice: SpeechVoice, onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
+    func stream(_ text: String, voice: SpeechVoice, speed _: Float,
+                onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
         var voice = voice
         if voice.id.isEmpty {
             // Selected before any voice was known. The last list may have failed, or be older than a voice that was

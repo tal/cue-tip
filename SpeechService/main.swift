@@ -26,7 +26,7 @@ private struct SynthesisRequest: Encodable {
     let text: String
     let voiceId: String
     let modelId: InworldModel
-    let audioConfig = AudioConfig()
+    let audioConfig: AudioConfig
     /// Both only for TTS-2. Flash has no delivery modes, and detects the language when none is given.
     let deliveryMode: String?
     let language: String?
@@ -34,15 +34,16 @@ private struct SynthesisRequest: Encodable {
 
     struct AudioConfig: Encodable {
         let audioEncoding = "MP3"
-        let speakingRate = 1
+        let speakingRate: Double
     }
 
     enum CodingKeys: String, CodingKey {
         case text, voiceId, modelId, audioConfig, deliveryMode, language, timestampType
     }
 
-    init(text: String, voiceId: String, model: InworldModel) {
+    init(text: String, voiceId: String, model: InworldModel, speed: Double) {
         self.text = text
+        audioConfig = AudioConfig(speakingRate: speed)
         self.voiceId = voiceId
         modelId = model
         switch model {
@@ -77,7 +78,7 @@ private struct UpstreamChunk: Decodable {
 
 // MARK: - speak
 
-private func speak(_ text: String, voice: String, model: InworldModel, apiKey: String?) async throws {
+private func speak(_ text: String, voice: String, model: InworldModel, speed: Double, apiKey: String?) async throws {
     guard let key = credential(named: "INWORLD_API_KEY", supplied: apiKey) else {
         fail(428, "INWORLD_API_KEY is not set")
     }
@@ -87,7 +88,7 @@ private func speak(_ text: String, voice: String, model: InworldModel, apiKey: S
     request.setValue("Basic \(key)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    request.httpBody = try JSONEncoder().encode(SynthesisRequest(text: text, voiceId: voice, model: model))
+    request.httpBody = try JSONEncoder().encode(SynthesisRequest(text: text, voiceId: voice, model: model, speed: speed))
 
     let (stream, response) = try await URLSession.shared.bytes(for: request, delegate: NoRedirects())
     let status = (response as? HTTPURLResponse)?.statusCode ?? 502
@@ -302,20 +303,24 @@ do {
     guard let text = envelope.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         fail(400, "text is empty")
     }
+    let speed = envelope.speed ?? 1
+    // The app keeps it inside each provider's range; this only stops nonsense reaching an API.
+    guard speed.isFinite, (0.5...2).contains(speed) else { fail(400, "invalid speed") }
     switch envelope.op {
     case "speak", "speak.inworldflash":
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
         let voice = envelope.voice ?? defaultVoice
         guard isValidInworldVoiceID(voice) else { fail(400, "invalid voice ID") }
-        try await speak(text, voice: voice, model: envelope.op == "speak" ? .tts2 : .flash, apiKey: envelope.apiKey)
+        try await speak(text, voice: voice, model: envelope.op == "speak" ? .tts2 : .flash, speed: speed,
+                        apiKey: envelope.apiKey)
     case "speak.cartesia":
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
         guard let voice = envelope.voice, !voice.isEmpty else { fail(400, "no voice") }
-        try await speakCartesia(text, voice: voice, apiKey: envelope.apiKey)
+        try await speakCartesia(text, voice: voice, speed: speed, apiKey: envelope.apiKey)
     case "speak.elevenlabs":
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
         guard let voice = envelope.voice, !voice.isEmpty else { fail(400, "no voice") }
-        try await speakElevenLabs(text, voice: voice, apiKey: envelope.apiKey)
+        try await speakElevenLabs(text, voice: voice, speed: speed, apiKey: envelope.apiKey)
     case "speak.siri":
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
         guard let voice = envelope.voice, !voice.isEmpty else { fail(400, "no voice") }

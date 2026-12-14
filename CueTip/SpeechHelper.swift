@@ -53,6 +53,8 @@ struct HelperRequest: Encodable {
     var mode: String? = nil
     var control: OutputControl? = nil
     var voice: String? = nil
+    /// A multiple of the voice's normal speed, for speak ops. Missing means 1.
+    var speed: Float? = nil
     let text: String
     let apiKey: String?
 }

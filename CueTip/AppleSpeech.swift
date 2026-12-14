@@ -69,7 +69,8 @@ final class AppleSpeech: SpeechEngine {
         return "\(voice.name), \(name)"
     }
 
-    func stream(_ text: String, voice: SpeechVoice, onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
+    func stream(_ text: String, voice: SpeechVoice, speed _: Float,
+                onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
         try Task.checkCancellation()
         guard let systemVoice = AVSpeechSynthesisVoice(identifier: voice.id)
             ?? AVSpeechSynthesisVoice(language: AVSpeechSynthesisVoice.currentLanguageCode())

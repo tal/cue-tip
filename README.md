@@ -102,7 +102,7 @@ Each queued response gets a card of the reading pane's rainy glass that slides i
 |---|---|
 | Speech model | Inworld (default), Inworld Flash, Cartesia, ElevenLabs, Kokoro, Siri or System Voice, the last three on this Mac (remembered). Also on the floating bar. |
 | Voice | The selected model's voices, remembered per model. Inworld and Inworld Flash have Aoife (default), Evelyn, Heather, Indi, Joanne, Seraphine, Tahlia and Sarah. Under the picker in Settings, **Custom voice** takes any other Inworld voice ID, such as a cloned voice: type it and press Return. **Play** below the picker in Settings speaks a short sample. Also on the floating bar, where the model and voice pickers are off while something is being read or paused, because a response keeps the voice it started with. There, picking one speaks a short sample unless something is playing. |
-| Speed | 0.75× to 2× in 0.25 steps (remembered). Also on the floating bar. |
+| Speed | 0.75× to 3× in 0.25 steps (remembered). Also on the floating bar. Inworld (0.8–1.5×), Cartesia (0.6–1.5×), ElevenLabs (0.7–1.2×) and Kokoro (0.5–2×) speak as close to it as they can themselves, and cue-tip speeds up or slows down the rest; Apple and Siri voices speak at normal speed and cue-tip does all of it. A change applies at once, and later requests are made at the new speed. |
 | Auto-Advance to Next Response | Off by default. Opens the next waiting response when one finishes naturally (remembered) |
 | Highlight Color | Color of the word being spoken and the glow behind it: Amber (default), Coral, Pink, Violet, Blue, Mint or a custom color (remembered). **Reset** in the glass tuning panel also resets it. |
 | Glass Tuning… | Opens the glass tuning panel |

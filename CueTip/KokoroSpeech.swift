@@ -42,6 +42,9 @@ final class KokoroSpeech: SpeechEngine {
         return SpeechVoice(model: .kokoro, id: id, displayName: "\(parts[1].capitalized) (\(accent))")
     }
     var defaultVoice: SpeechVoice { voices.first { $0.id == "af_heart" } ?? voices[0] }
+    /// Kokoro divides each phoneme's predicted length by the speed and documents no bounds. Above 2 most phonemes
+    /// shrink toward the one-frame minimum and words smear, so the player does the rest.
+    let speedRange: ClosedRange<Float>? = 0.5...2.0
 
     private let store: KokoroModelStore
 
@@ -49,7 +52,8 @@ final class KokoroSpeech: SpeechEngine {
         self.store = store
     }
 
-    func stream(_ text: String, voice: SpeechVoice, onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
+    func stream(_ text: String, voice: SpeechVoice, speed: Float,
+                onEvent: @MainActor (SpeechEvent) throws -> Void) async throws {
         try Task.checkCancellation()
         let model = try await store.loadedModel()
         let script = await KokoroScript(text)
@@ -92,7 +96,7 @@ final class KokoroSpeech: SpeechEngine {
             }
             let passage = passages.removeFirst()
             guard passage.phonemeCount <= KokoroAneConstants.maxPhonemeLength,
-                  let speech = try await model.speak(passage.phonemes, voice: voice.id) else {
+                  let speech = try await model.speak(passage.phonemes, voice: voice.id, speed: speed) else {
                 passages.insert(contentsOf: try passage.halves(), at: 0)
                 continue
             }
@@ -155,7 +159,7 @@ struct KokoroModel: Sendable {
 
     /// Nil if the passage is too long for the model. Most are caught by their phonemes, but slow speech can also run out
     /// of audio frames.
-    func speak(_ phonemes: [Unicode.Scalar], voice: String) async throws -> Speech? {
+    func speak(_ phonemes: [Unicode.Scalar], voice: String, speed: Float) async throws -> Speech? {
         // The library would download a missing voice.
         guard FileManager.default.fileExists(atPath: repository.appendingPathComponent("\(voice).bin").path) else {
             throw KokoroError.notDownloaded
@@ -163,7 +167,7 @@ struct KokoroModel: Sendable {
         var text = String.UnicodeScalarView()
         text.append(contentsOf: phonemes)
         do {
-            let result = try await manager.synthesizeFromPhonemesDetailed(String(text), voice: voice, speed: 1)
+            let result = try await manager.synthesizeFromPhonemesDetailed(String(text), voice: voice, speed: speed)
             return Speech(samples: result.samples, sampleRate: Double(result.sampleRate),
                           durations: result.predictedDurations.map(Double.init))
         } catch KokoroAneError.acousticFramesExceedCap {

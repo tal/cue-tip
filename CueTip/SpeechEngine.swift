@@ -18,8 +18,9 @@ enum SpeechEvent: Sendable {
 /// A speech model behind one interface. `PlaybackController` and `VoicePreview` use nothing else.
 ///
 /// The contract for `stream`:
-/// - It speaks `text` (at most `PlaybackController.chunkLimit` UTF-16 units) at normal speed; the player applies the
-///   rate. It may run faster than real time.
+/// - It speaks `text` (at most `PlaybackController.chunkLimit` UTF-16 units) at `speed`, a multiple of its normal
+///   speed that callers take from `speed(for:)`; the player makes up the rest of the rate. An engine without a
+///   `speedRange` is always asked for 1. It may run faster than real time.
 /// - It calls `onEvent` on the main actor, in order, and returns once the whole text has been delivered.
 /// - It throws when it cannot speak all of `text`, whatever the reason: no key, no network, no model, bad output. Apple
 ///   then speaks from the first word that was not delivered. The error's `localizedDescription` is shown to the user, so
@@ -35,11 +36,15 @@ protocol SpeechEngine: AnyObject {
     var defaultVoice: SpeechVoice { get }
     /// Whether the user may type a voice ID that `voices` doesn't list.
     var customVoices: CustomVoiceSupport { get }
+    /// The speeds the engine can speak at itself, as multiples of its normal speed. Nil when it speaks only at normal
+    /// speed and the player does all of the rate.
+    var speedRange: ClosedRange<Float>? { get }
 
     /// A voice for an ID the user typed, or nil if this engine can't use it. Listed IDs are fine too.
     func customVoice(id: String) -> SpeechVoice?
 
-    func stream(_ text: String, voice: SpeechVoice, onEvent: @MainActor (SpeechEvent) throws -> Void) async throws
+    func stream(_ text: String, voice: SpeechVoice, speed: Float,
+                onEvent: @MainActor (SpeechEvent) throws -> Void) async throws
 }
 
 enum CustomVoiceSupport: Equatable {
@@ -50,7 +55,15 @@ enum CustomVoiceSupport: Equatable {
 
 extension SpeechEngine {
     var customVoices: CustomVoiceSupport { .unsupported }
+    var speedRange: ClosedRange<Float>? { nil }
     func customVoice(id: String) -> SpeechVoice? { nil }
+
+    /// The speed to ask for when the listener wants `rate`: as close to it as the engine goes. The player plays the
+    /// audio at `rate / speed`.
+    func speed(for rate: Float) -> Float {
+        guard let speedRange else { return 1 }
+        return min(max(rate, speedRange.lowerBound), speedRange.upperBound)
+    }
 }
 
 extension Notification.Name {

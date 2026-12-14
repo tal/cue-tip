@@ -9,8 +9,11 @@ import Foundation
 // `pcm_24000` (read as 16-bit little-endian mono), and timestamp support in other models.
 
 private struct ElevenLabsRequest: Encodable {
+    /// Sent only for a speed other than 1, so a voice's saved settings otherwise apply untouched.
+    struct VoiceSettings: Encodable { let speed: Double }
     let text: String
     let model_id = "eleven_multilingual_v2"
+    let voice_settings: VoiceSettings?
 }
 
 private struct ElevenLabsAlignment: Decodable {
@@ -123,7 +126,7 @@ func elevenLabsErrorCode(_ body: Data) -> String? {
 }
 
 /// Sends 16-bit little-endian mono PCM at 24 kHz as `audio` events, word times as `words` events, then status 200.
-func speakElevenLabs(_ text: String, voice: String, apiKey: String?) async throws {
+func speakElevenLabs(_ text: String, voice: String, speed: Double, apiKey: String?) async throws {
     guard let key = credential(named: "ELEVENLABS_API_KEY", supplied: apiKey) else {
         fail(428, "ELEVENLABS_API_KEY is not set")
     }
@@ -136,7 +139,7 @@ func speakElevenLabs(_ text: String, voice: String, apiKey: String?) async throw
     request.timeoutInterval = 60
     request.setValue(key, forHTTPHeaderField: "xi-api-key")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.httpBody = try JSONEncoder().encode(ElevenLabsRequest(text: text))
+    request.httpBody = try JSONEncoder().encode(ElevenLabsRequest(text: text, voice_settings: speed == 1 ? nil : .init(speed: speed)))
 
     try await relaySpeech(request, decoder: ElevenLabsDecoder(), errorCode: elevenLabsErrorCode)
 }
