@@ -15,8 +15,10 @@
 // * Refraction. The mockup samples a displaced, sharper, inverted backdrop at P+off
 //   (blurBg(P+off,7,.8)). Without Screen Recording that is impossible. Each bead instead
 //   darkens the real blur beneath it: K = beadDarkness * (1 - rimD*rimStrength), plus a
-//   faked inversion term (1 - .10*n.y): darker at the bead's top, lighter at its bottom,
-//   like an upside-down sky. The specular glint and the lower-rim light are kept in C.
+//   faked inversion term: darker at the bead's top, lighter at its bottom, like an
+//   upside-down sky. The rim is heavier on the side facing the light. C holds only a
+//   small, faint glint and a fainter caustic opposite it; the mockup's big glint and
+//   lower-rim crescent made every drop read as a glossy plastic bead, so they were cut.
 //   Lost: true displacement and inverted detail. Kept: the correct colour under the bead.
 // * Blur strength. NSVisualEffectView has no blur radius. `frost` is a uniform milky haze
 //   (K -> .55, C -> grey) standing in for a "blur" slider.
@@ -200,15 +202,25 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     float rim = ss(0.12, 0.42, clear) * ss(0.85, 0.45, clear);
     C += rim * 0.10 * (1.0 - smoked);
 
-    // ---- 6. Bead shading: clear water, slightly darker than glass, thin dark rim, glint ----
+    // ---- 6. Bead shading: clear water, thin dark refractive rim, small faint glint ----
+    // Real drops read through their dark edge, not highlights: keep additive light (C) small.
     if (m > 0.001) {
         float z = sqrt(max(1.0 - l * l, 0.0));
-        float rimD = ss(0.55, 1.0, l) * (0.55 + 0.35 * n.y);
+        const float3 L = normalize(float3(-0.35, 0.55, 0.75));     // light: up-left, toward viewer
+        float2 lightDir = normalize(L.xy);
+        float toward = max(dot(n, lightDir), 0.0);                  // 1 facing the light, 0 away
+        // rim: heavier at the top and on the lit side; band ends inside the coverage fade
+        // (l=.80) so it survives the soft edge
+        float rimD = ss(0.50, 0.90, l) * (0.55 + 0.25 * n.y + 0.15 * toward);
         float rimStrength = clamp(0.6 + (0.80 - u.beadDarkness) * 1.5, 0.15, 0.95);
-        // faked inversion: (1 - .10*n.y) is darker at the top, lighter at the bottom
-        float seenK = u.beadDarkness * (1.0 - rimD * rimStrength) * (1.0 - 0.10 * n.y);
-        float spec = pow(max(dot(normalize(float3(n, z)), normalize(float3(-0.35, 0.55, 0.75))), 0.0), 70.0);
-        float seenC = spec * 0.45 + ss(0.75, 1.0, l) * max(-n.y, 0.0) * 0.06;
+        // faked inversion: slightly darker at the top, lighter at the bottom
+        float seenK = u.beadDarkness * (1.0 - rimD * rimStrength) * (1.0 - 0.04 * n.y);
+        // small, tight glint
+        float spec = pow(max(dot(normalize(float3(n, z)), L), 0.0), 140.0);
+        // faint caustic: light focused through the drop lands opposite the glint
+        float2 cd = n + 0.44 * lightDir;
+        float caustic = exp(-dot(cd, cd) / 0.06) * ss(1.0, 0.85, l);
+        float seenC = spec * 0.14 + caustic * 0.035;
         float a = m * 0.85;
         K = mix(K, seenK, a);
         C = mix(C, float3(seenC), a);
