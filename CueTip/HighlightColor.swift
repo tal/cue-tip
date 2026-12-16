@@ -81,11 +81,21 @@ enum HighlightColor: Hashable, Sendable {
     }
 }
 
-/// Six swatches and a colour well, for Settings.
+/// The reading pane's highlight colour, for Settings.
 struct HighlightColorRow: View {
     @ObservedObject var store: GlassSettingsStore
 
-    private var current: HighlightColor { store.settings.highlight }
+    var body: some View {
+        ColorChoiceRow(title: "Highlight Color", current: store.settings.highlight) { store.update(highlight: $0) }
+    }
+}
+
+/// Six swatches and a colour well, for Settings.
+struct ColorChoiceRow: View {
+    let title: String
+    var subtitle: String? = nil
+    let current: HighlightColor
+    let choose: (HighlightColor) -> Void
 
     var body: some View {
         LabeledContent {
@@ -94,16 +104,16 @@ struct HighlightColorRow: View {
                     swatch(preset)
                 }
                 Divider().frame(height: 18)
-                ColorPicker("Custom highlight color", selection: Binding(
+                ColorPicker("Custom \(title.lowercased())", selection: Binding(
                     get: { current.color },
-                    set: { if let color = HighlightColor(NSColor($0)) { store.update(highlight: color) } }
+                    set: { if let color = HighlightColor(NSColor($0)) { choose(color) } }
                 ), supportsOpacity: false)
                 .labelsHidden()
                 .help("Custom")
             }
         } label: {
-            Text("Highlight Color")
-            Text(detail)
+            Text(title)
+            Text(subtitle.map { "\($0) · \(detail)" } ?? detail)
         }
     }
 
@@ -116,7 +126,7 @@ struct HighlightColorRow: View {
 
     private func swatch(_ preset: HighlightColor.Preset) -> some View {
         let color = HighlightColor.preset(preset)
-        return Button { store.update(highlight: color) } label: {
+        return Button { choose(color) } label: {
             Circle()
                 .fill(color.color)
                 .frame(width: 18, height: 18)

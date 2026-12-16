@@ -108,6 +108,7 @@ final class QueueStore {
 
     @discardableResult
     func enqueue(source: ItemSource,
+                 hook: ClaudeHook? = nil,
                  text: String,
                  sessionID: String? = nil,
                  projectDir: String? = nil,
@@ -122,6 +123,7 @@ final class QueueStore {
         let item = QueueItem(
             id: UUID(),
             source: source,
+            hook: source == .claudeCode ? (hook ?? .stop) : nil,
             sessionID: sessionID,
             projectName: projectName,
             projectDir: (projectDir?.isEmpty ?? true) ? nil : projectDir,

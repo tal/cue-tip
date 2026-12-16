@@ -1,5 +1,9 @@
 #!/bin/bash
-# yapsody Stop hook: forwards the last assistant message to the cue-tip app over a Unix socket.
+# yapsody hooks: forwards to the cue-tip app over a Unix socket, tagged with the hook that fired:
+#   Stop                          -> "stop":       the last assistant message
+#   Notification permission_prompt -> "permission": the notification text ("Claude needs your permission to use Bash")
+#   PreToolUse AskUserQuestion    -> "question":   the questions and their options
+# Subagents are skipped. Anything else is ignored.
 # Never fails the Claude turn: always exits 0 and prints nothing.
 exec 2>/dev/null
 /usr/bin/perl -MJSON::PP -MSocket -MPOSIX -e '
@@ -14,8 +18,41 @@ exit 0 if !$in || ref($in) ne "HASH";
 
 my $agent = $in->{agent_id};
 exit 0 if defined $agent && !ref($agent) && length $agent;
-my $text = $in->{last_assistant_message};
-exit 0 if !defined $text || ref($text) || $text !~ /\S/;
+sub str { my $v = shift; return (defined $v && !ref($v)) ? $v : "" }
+
+my $event = str($in->{hook_event_name});
+my ($hook, $text);
+if ($event eq "Stop") {
+  $hook = "stop";
+  $text = str($in->{last_assistant_message});
+} elsif ($event eq "Notification") {
+  exit 0 unless str($in->{notification_type}) eq "permission_prompt";
+  $hook = "permission";
+  $text = str($in->{message});
+} elsif ($event eq "PreToolUse") {
+  exit 0 unless str($in->{tool_name}) eq "AskUserQuestion";
+  $hook = "question";
+  my $qs = ref($in->{tool_input}) eq "HASH" ? $in->{tool_input}{questions} : undef;
+  exit 0 unless ref($qs) eq "ARRAY";
+  my @parts;
+  for my $q (@$qs) {
+    next unless ref($q) eq "HASH";
+    my $line = str($q->{question});
+    next unless $line =~ /\S/;
+    my @labels = grep { /\S/ } map { ref($_) eq "HASH" ? str($_->{label}) : "" } @{ ref($q->{options}) eq "ARRAY" ? $q->{options} : [] };
+    if (@labels > 1) {
+      my $last = pop @labels;
+      $line .= " Options: " . join(", ", @labels) . (@labels > 1 ? "," : "") . " or $last.";
+    } elsif (@labels) {
+      $line .= " Option: $labels[0].";
+    }
+    push @parts, $line;
+  }
+  $text = join("\n\n", @parts);
+} else {
+  exit 0;
+}
+exit 0 if $text !~ /\S/;
 
 # Truncate on a UTF-8 boundary.
 my $json = JSON::PP->new->utf8->canonical;
@@ -34,6 +71,7 @@ for (1 .. 8) {
   my $msg = {
     version         => 1,
     source          => "claude-code",
+    hook            => $hook,
     session_id      => $in->{session_id},
     project_dir     => $in->{cwd},
     transcript_path => $in->{transcript_path},

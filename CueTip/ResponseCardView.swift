@@ -3,6 +3,61 @@ import AppKit
 /// Whether a card is a fresh response or one the user switched away from partway.
 enum CardGlyphState: Equatable { case fresh, pausedPartway }
 
+/// What kind of notification a card is: which Claude Code hook sent it, or which other source. Colours the raindrop.
+enum CardKind: String, CaseIterable, Hashable, Sendable {
+    case claudeResponse, claudePermission, claudeQuestion, selection, clipboard, paste
+
+    /// Settings label.
+    var title: String {
+        switch self {
+        case .claudeResponse: return "Claude Response"
+        case .claudePermission: return "Permission Request"
+        case .claudeQuestion: return "Claude Question"
+        case .selection: return "Selection"
+        case .clipboard: return "Clipboard"
+        case .paste: return "Paste"
+        }
+    }
+
+    /// Settings detail: what sends this kind.
+    var origin: String {
+        switch self {
+        case .claudeResponse: return "Claude Code Stop hook"
+        case .claudePermission: return "Claude Code permission prompt"
+        case .claudeQuestion: return "Claude Code AskUserQuestion"
+        case .selection: return "Read Selection hotkey"
+        case .clipboard: return "Read Clipboard hotkey"
+        case .paste: return "Pasted into the queue"
+        }
+    }
+
+    /// Out of the box: distinct highlight presets, amber for a Claude response as in the mockup.
+    var defaultColor: HighlightColor {
+        switch self {
+        case .claudeResponse: return .preset(.amber)
+        case .claudePermission: return .preset(.coral)
+        case .claudeQuestion: return .preset(.pink)
+        case .selection: return .preset(.blue)
+        case .clipboard: return .preset(.mint)
+        case .paste: return .preset(.violet)
+        }
+    }
+
+    init(source: ItemSource, hook: ClaudeHook?) {
+        switch source {
+        case .claudeCode:
+            switch hook ?? .stop {
+            case .stop: self = .claudeResponse
+            case .permission: self = .claudePermission
+            case .question: self = .claudeQuestion
+            }
+        case .selection: self = .selection
+        case .clipboard: self = .clipboard
+        case .paste: self = .paste
+        }
+    }
+}
+
 /// What the card's dismiss button asked for: a click clears this card; press and hold offers the other two.
 enum CardDismissal: Equatable { case thisOne, all, allAndPause }
 
@@ -17,6 +72,8 @@ struct ResponseCardContent: Equatable {
     /// "now · 0:35" or "paused · 0:20 left".
     var when: String
     var glyph: CardGlyphState
+    /// Colours the raindrop while the card is fresh.
+    var kind: CardKind
     var accessibilityText: String
 }
 
@@ -47,7 +104,6 @@ final class ResponseCardView: NSView {
     private static let labelGrey = NSColor(srgbRed: 0xd3 / 255, green: 0xda / 255, blue: 0xe2 / 255, alpha: 1)
     private static let pausedGrey = NSColor(srgbRed: 0xc4 / 255, green: 0xcc / 255, blue: 0xd4 / 255, alpha: 1)
     private static let ink = NSColor(srgbRed: 0xee / 255, green: 0xf1 / 255, blue: 0xf4 / 255, alpha: 1)
-    private static let amber = NSColor(srgbRed: 1, green: 0xd0 / 255, blue: 0x8a / 255, alpha: 1)
 
     /// Keeps text readable when the window behind the glass is bright, as in the reading pane.
     private static func textShadow() -> NSShadow {
@@ -62,6 +118,8 @@ final class ResponseCardView: NSView {
     var onDismiss: ((CardDismissal) -> Void)?
 
     private(set) var content: ResponseCardContent
+    private let settingsStore: GlassSettingsStore
+    private var settingsToken: ObservationToken?
 
     private let effect = NSVisualEffectView()
     /// nil without Metal.
@@ -83,6 +141,7 @@ final class ResponseCardView: NSView {
     init(content: ResponseCardContent, settingsStore: GlassSettingsStore) {
         self.content = content
         glass = CardGlass(settingsStore: settingsStore, cornerRadius: Self.cornerRadius)
+        self.settingsStore = settingsStore
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = Self.cornerRadius
@@ -175,6 +234,13 @@ final class ResponseCardView: NSView {
             }
         ])
         apply(content)
+        settingsToken = settingsStore.addObserver { [weak self] _ in
+            guard let self else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            applyGlyph()
+            CATransaction.commit()
+        }
     }
 
     @available(*, unavailable)
@@ -207,10 +273,20 @@ final class ResponseCardView: NSView {
         turnBand.fillColor = content.turnColor.cgColor
         washLayer.colors = [content.projectColor.withAlphaComponent(0.22).cgColor,
                             content.projectColor.withAlphaComponent(0).cgColor]
+        applyGlyph()
+        CATransaction.commit()
+
+        setAccessibilityLabel(content.accessibilityText)
+        needsLayout = true
+    }
+
+    /// A fresh drop takes its kind's colour from Settings, with a glow of the same hue; a paused drop is grey.
+    private func applyGlyph() {
         switch content.glyph {
         case .fresh:
-            glyphLayer.fillColor = Self.amber.cgColor
-            glyphLayer.shadowColor = NSColor(srgbRed: 1, green: 170 / 255, blue: 70 / 255, alpha: 1).cgColor
+            let color = settingsStore.settings.dropColors[content.kind]
+            glyphLayer.fillColor = Self.nsColor(color.text).cgColor
+            glyphLayer.shadowColor = Self.nsColor(color.glow).cgColor
             glyphLayer.shadowOpacity = 0.6
             glyphLayer.shadowRadius = 4
             glyphLayer.shadowOffset = .zero
@@ -218,10 +294,10 @@ final class ResponseCardView: NSView {
             glyphLayer.fillColor = Self.pausedGrey.cgColor
             glyphLayer.shadowOpacity = 0
         }
-        CATransaction.commit()
+    }
 
-        setAccessibilityLabel(content.accessibilityText)
-        needsLayout = true
+    private static func nsColor(_ rgb: SIMD3<Double>) -> NSColor {
+        NSColor(srgbRed: rgb.x, green: rgb.y, blue: rgb.z, alpha: 1)
     }
 
     func setExpanded(_ expanded: Bool) {

@@ -9,6 +9,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let speechHeight: CGFloat = 770
     private static let playbackHeight: CGFloat = 480
     private static let bindingsHeight: CGFloat = 454
+    private static let notificationsHeight: CGFloat = 470
     private let panes = SettingsTabViewController()
     private let keys = APIKeySettings()
     private let hotkeys: HotkeyManager
@@ -34,6 +35,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 title: "Speech", icon: "waveform", height: Self.speechHeight)
         addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback, keys: keys, glass: glass, showGlassTuning: showGlassTuning)),
                 title: "Playback", icon: "play.circle", height: Self.playbackHeight)
+        addPane(NSHostingController(rootView: NotificationSettingsView(glass: glass)),
+                title: "Notifications", icon: "drop", height: Self.notificationsHeight)
         let keyBindings = NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys))
         addPane(keyBindings, title: "Key Bindings", icon: "keyboard", height: Self.bindingsHeight)
         window.recordKey = { [weak hotkeys] event in hotkeys?.record(event) ?? false }
@@ -248,6 +251,36 @@ private struct PlaybackSettingsView: View {
                 } label: {
                     Text("Glass Appearance")
                     Text("Adjust the rain, glass and response cards.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// The response cards: which colour each kind of notification's raindrop is.
+private struct NotificationSettingsView: View {
+    @ObservedObject var glass: GlassSettingsStore
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(CardKind.allCases, id: \.self) { kind in
+                    ColorChoiceRow(title: kind.title, subtitle: kind.origin, current: glass.settings.dropColors[kind]) {
+                        glass.update(dropColor: $0, for: kind)
+                    }
+                }
+            } header: {
+                Text("Raindrop Colors")
+            } footer: {
+                HStack {
+                    Text("The drop on a response card shows what sent it. A paused card's drop is grey.")
+                        .settingsFooter()
+                    Spacer()
+                    Button("Restore Defaults") {
+                        for kind in CardKind.allCases { glass.update(dropColor: kind.defaultColor, for: kind) }
+                    }
+                    .disabled(CardKind.allCases.allSatisfy { glass.settings.dropColors[$0] == $0.defaultColor })
                 }
             }
         }

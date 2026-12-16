@@ -34,8 +34,16 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 
 ### 1. yapsody (Claude Code plugin)
 
-- Ships as a Claude Code plugin with a `Stop` hook. Subagent stops are not queued.
-- On `Stop`, the hook reads the hook input JSON, takes the last assistant message, and writes one JSON line to the socket.
+- Ships as a Claude Code plugin. One script (`scripts/forward.sh`) handles three hooks and tags each message with `hook`:
+
+| Hook | `hook` | `text` |
+| --- | --- | --- |
+| `Stop` | `stop` | the last assistant message |
+| `Notification`, `permission_prompt` only | `permission` | the notification message, e.g. "Claude needs your permission to use Bash" |
+| `PreToolUse`, `AskUserQuestion` only | `question` | each question followed by "Options: A, B, or C." |
+
+- Anything from a subagent (`agent_id` set) is not queued.
+- The hook reads the hook input JSON and writes one JSON line to the socket. The card's raindrop is coloured by `hook` (amber, coral, pink).
 - If the socket is missing or the connection is refused, the hook exits 0 at once and prints nothing. It has a hard timeout of about 1 s and never fails the Claude turn.
 
 **Message (one JSON object, newline-terminated):**
@@ -44,6 +52,7 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 {
   "version": 1,
   "source": "claude-code",
+  "hook": "stop",
   "session_id": "…",
   "project_dir": "/Users/…/proj",
   "transcript_path": "…",
@@ -57,7 +66,7 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 - The socket path is `~/Library/Containers/by.tal.cue-tip/Data/Library/Application Support/CueTip/cuetip.sock` for the sandboxed build. It sits at the same relative path under the user's Library for an unsandboxed dev build. The plugin tries both.
 - The socket file has mode `0600`. Only the user's own processes can connect.
 - The app removes a stale socket on launch and unlinks it on quit.
-- Each connection carries one message. The app validates `version` and rejects payloads over 1 MB.
+- Each connection carries one message. The app validates `version` and rejects payloads over 1 MB. A missing `hook` means `stop` (older plugins); an unknown one is rejected.
 - The app replies with `{"status":"queued"}` or `{"status":"rejected","reason":…}`. The hook ignores the reply.
 
 ### 3. Queue (in memory)

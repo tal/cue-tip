@@ -704,22 +704,35 @@ final class ResponseStackController {
         let when: String
         let glyph: CardGlyphState
         let accessibility: String
+        let kind = CardKind(source: item.source, hook: item.hook)
         if item.playState == .paused, let offset = item.validResumeOffset, let spoken = item.resumeSpokenText {
             let left = ListenTime.remaining(text: spoken, fromUTF16Offset: offset, rate: rate)
             when = "paused · \(ListenTime.clock(left)) left"
             glyph = .pausedPartway
-            accessibility = "\(text.title), paused Claude response from \(project.name), \(Self.spoken(left)) left. Press to resume."
+            accessibility = "\(text.title), paused \(Self.kindName(kind)) from \(project.name), \(Self.spoken(left)) left. Press to resume."
         } else {
             let estimate = text.estimateAtRate1 / max(rate, 0.1)
             when = "\(ListenTime.age(since: item.createdAt, now: Date())) · \(ListenTime.clock(estimate))"
             glyph = .fresh
-            accessibility = "\(text.title), new Claude response from \(project.name), \(Self.spoken(estimate)). Press to read."
+            accessibility = "\(text.title), new \(Self.kindName(kind)) from \(project.name), \(Self.spoken(estimate)). Press to read."
         }
         return ResponseCardContent(
             text: text.preview, projectName: project.name, threadLabel: threadLabel,
             abbreviation: project.abbreviation, projectColor: project.color, turnColor: ProjectPalette.turnColor(index: turn.index),
-            when: when, glyph: glyph, accessibilityText: accessibility
+            when: when, glyph: glyph, kind: kind, accessibilityText: accessibility
         )
+    }
+
+    /// What VoiceOver calls the card, matching the colour of its raindrop.
+    private static func kindName(_ kind: CardKind) -> String {
+        switch kind {
+        case .claudeResponse: return "Claude response"
+        case .claudePermission: return "Claude permission request"
+        case .claudeQuestion: return "Claude question"
+        case .selection: return "selection"
+        case .clipboard: return "clipboard text"
+        case .paste: return "pasted text"
+        }
     }
 
     /// "35 seconds", "1 minute 5 seconds" for VoiceOver (a clock string reads badly).

@@ -159,9 +159,11 @@ struct GlassSettings: Equatable {
     var cardWidth: Float = 340
     var lineWiper: GlassFeature = .on
     var highlight = HighlightColor.defaultValue
+    var dropColors = DropColors()
 
     static let lineWiperDefaultsKey = "glass.lineWiper"
     static let highlightDefaultsKey = "glass.highlight"
+    static func dropColorDefaultsKey(_ kind: CardKind) -> String { "glass.dropColor.\(kind.rawValue)" }
 
     static let defaults = GlassSettings()
 
@@ -228,6 +230,11 @@ struct GlassSettings: Equatable {
         if let highlight = defaults.string(forKey: highlightDefaultsKey).flatMap(HighlightColor.init(savedValue:)) {
             result.highlight = highlight
         }
+        for kind in CardKind.allCases {
+            if let color = defaults.string(forKey: dropColorDefaultsKey(kind)).flatMap(HighlightColor.init(savedValue:)) {
+                result.dropColors[kind] = color
+            }
+        }
         return result
     }
 
@@ -237,6 +244,9 @@ struct GlassSettings: Equatable {
         }
         defaults.set(lineWiper.rawValue, forKey: Self.lineWiperDefaultsKey)
         defaults.set(highlight.savedValue, forKey: Self.highlightDefaultsKey)
+        for kind in CardKind.allCases {
+            defaults.set(dropColors[kind].savedValue, forKey: Self.dropColorDefaultsKey(kind))
+        }
     }
 
     func swiftConstantsString() -> String {
@@ -246,7 +256,20 @@ struct GlassSettings: Equatable {
         }
         lines.append("var lineWiper: GlassFeature = .\(lineWiper.rawValue)")
         lines.append(String(format: "var highlight = HighlightColor(hex: 0x%06x)", highlight.hex))
+        for kind in CardKind.allCases {
+            lines.append(String(format: "dropColors[.\(kind.rawValue)] = HighlightColor(hex: 0x%06x)", dropColors[kind].hex))
+        }
         return lines.joined(separator: "\n")
+    }
+}
+
+/// The raindrop colour of each kind of response card; a kind never set uses its default.
+struct DropColors: Equatable, Sendable {
+    private var overrides: [CardKind: HighlightColor] = [:]
+
+    subscript(kind: CardKind) -> HighlightColor {
+        get { overrides[kind] ?? kind.defaultColor }
+        set { overrides[kind] = newValue == kind.defaultColor ? nil : newValue }
     }
 }
 
@@ -279,6 +302,13 @@ struct GlassSettings: Equatable {
     func update(highlight: HighlightColor) {
         guard settings.highlight != highlight else { return }
         settings.highlight = highlight
+        settings.save(to: defaults)
+        notify()
+    }
+
+    func update(dropColor: HighlightColor, for kind: CardKind) {
+        guard settings.dropColors[kind] != dropColor else { return }
+        settings.dropColors[kind] = dropColor
         settings.save(to: defaults)
         notify()
     }

@@ -1,6 +1,8 @@
 import Foundation
 
 enum ItemSource: String, Sendable { case claudeCode, selection, clipboard, paste }
+/// Which Claude Code hook sent a `.claudeCode` item (the socket message's `hook`).
+enum ClaudeHook: String, Sendable { case stop, permission, question }
 enum RewriteMode: String, CaseIterable, Sendable { case full, summary }
 enum RewriteState: Sendable, Equatable { case pending, ready, failed }
 enum PlayState: Sendable, Equatable { case unplayed, playing, paused, played }
@@ -29,6 +31,8 @@ struct RewriteResult: Sendable, Equatable {
 struct QueueItem: Identifiable, Sendable, Equatable {
     let id: UUID
     let source: ItemSource
+    /// Set only for `.claudeCode` items.
+    let hook: ClaudeHook?
     let sessionID: String?
     let projectName: String?
     /// The full working directory the hook reported (`cwd`), or nil for selection, clipboard and paste.

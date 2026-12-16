@@ -4,6 +4,8 @@ import Darwin
 struct InboundMessage: Decodable, Sendable {
     let version: Int
     let source: String
+    /// "stop", "permission" or "question". Absent from older plugins, which only sent Stop.
+    let hook: String?
     let sessionID: String?
     let projectDir: String?
     let transcriptPath: String?
@@ -11,7 +13,7 @@ struct InboundMessage: Decodable, Sendable {
     let createdAt: String?
 
     private enum CodingKeys: String, CodingKey {
-        case version, source
+        case version, source, hook
         case sessionID = "session_id"
         case projectDir = "project_dir"
         case transcriptPath = "transcript_path"
@@ -329,6 +331,9 @@ private final class SocketListener: @unchecked Sendable {
         }
         guard message.version == 1 else { return .rejected(reason: "unsupported version") }
         guard message.source == "claude-code" else { return .rejected(reason: "unsupported source") }
+        guard message.hook.map({ ClaudeHook(rawValue: $0) != nil }) ?? true else {
+            return .rejected(reason: "unsupported hook")
+        }
         guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .rejected(reason: "empty text")
         }
@@ -361,6 +366,7 @@ private final class SocketListener: @unchecked Sendable {
 extension QueueStore: SocketServerDelegate {
     func socketServer(_ server: SocketServer, didReceive message: InboundMessage) -> SocketReply {
         enqueue(source: .claudeCode,
+                hook: message.hook.flatMap(ClaudeHook.init(rawValue:)) ?? .stop,
                 text: message.text,
                 sessionID: message.sessionID,
                 projectDir: message.projectDir,

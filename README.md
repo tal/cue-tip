@@ -169,7 +169,7 @@ Read Selection needs Accessibility access: it reads the selection through the AX
 
 ## Claude Code plugin (`yapsody`)
 
-The plugin's Stop hook sends each finished main-agent turn to the app over a Unix socket at `~/Library/Application Support/CueTip/cuetip.sock` (mode `600`). The app plays a soft Tink and adds the item. The hook always exits 0 silently, even if the app is not running. Subagent turns are skipped.
+The plugin sends Claude Code notifications to the app over a Unix socket at `~/Library/Application Support/CueTip/cuetip.sock` (mode `600`): each finished main-agent turn (`Stop`), permission prompts (`Notification`) and `AskUserQuestion` calls (`PreToolUse`). Each card's raindrop is coloured by the hook that sent it. The app plays a soft Tink and adds the item. The hook always exits 0 silently, even if the app is not running. Subagents are skipped.
 
 - Try it for one session: `claude --plugin-dir /path/to/cue-tip/plugins/yapsody`
 - Validate: `claude plugin validate /path/to/cue-tip/plugins/yapsody`
