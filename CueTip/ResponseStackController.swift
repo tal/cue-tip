@@ -154,6 +154,8 @@ final class ResponseStackController {
         lastPeekWidth = settingsStore.settings.peekWidth
 
         for item in store.items { recordTurn(for: item) }
+        // Items saved from earlier launches live in the history window only.
+        dismissed.formUnion(store.restoredIDs)
         storeToken = store.addObserver { [weak self] change in
             guard let self else { return }
             switch change {

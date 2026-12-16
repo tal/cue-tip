@@ -49,14 +49,115 @@ private final class ObserverTable<Event>: @unchecked Sendable {
     }
 }
 
+/// The history on disk: every item, as JSON, in Application Support.
+struct HistoryFile: Sendable {
+    let url: URL
+
+    static var standard: HistoryFile {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        let folder = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "by.tal.cue-tip", isDirectory: true)
+        return HistoryFile(url: folder.appendingPathComponent("history.json"))
+    }
+
+    private struct Envelope: Codable {
+        var version: Int
+        var items: [QueueItem]
+    }
+
+    /// The saved items, or none if there is no file yet. A file that cannot be read or decoded is moved aside, not
+    /// overwritten. Throws when it can be neither read nor moved aside: the caller must then not save over it.
+    func load() throws -> [QueueItem] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        do {
+            let data = try Data(contentsOf: url)
+            return try JSONDecoder().decode(Envelope.self, from: data).items
+        } catch {
+            NSLog("cue-tip: history at %@ could not be read (%@); moving it aside", url.path, error.localizedDescription)
+            let aside = url.deletingPathExtension().appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try FileManager.default.moveItem(at: url, to: aside)
+            return []
+        }
+    }
+
+    func save(_ items: [QueueItem]) {
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(Envelope(version: 1, items: items))
+            try data.write(to: url, options: .atomic)
+        } catch {
+            NSLog("cue-tip: saving history to %@ failed: %@", url.path, error.localizedDescription)
+        }
+    }
+}
+
 @MainActor
 final class QueueStore {
     enum Change: Equatable { case inserted(UUID), updated(UUID), removed(UUID) }
 
     private(set) var items: [QueueItem] = []
+    /// Items loaded from disk at launch. Auto-advance never opens them and they get no response card.
+    private(set) var restoredIDs: Set<UUID> = []
     private let observers = ObserverTable<Change>()
+    private var history: HistoryFile?
+    private var saveScheduled: DispatchWorkItem?
+    private static let saveDelay: TimeInterval = 0.5
 
-    init() {}
+    /// `history` nil keeps everything in memory only.
+    init(history: HistoryFile? = nil) {
+        self.history = history
+        guard let history else { return }
+        do {
+            items = try history.load().map(Self.restored)
+        } catch {
+            // The file is still there and could be fine: keep this session in memory rather than save over it.
+            NSLog("cue-tip: history at %@ left untouched, not saving this session: %@", history.url.path, error.localizedDescription)
+            self.history = nil
+            return
+        }
+        restoredIDs = Set(items.map(\.id))
+    }
+
+    /// Nothing is playing at launch, and no rewrite job survived the quit.
+    private static func restored(_ item: QueueItem) -> QueueItem {
+        var item = item
+        if item.playState == .playing { item.playState = .paused }
+        for (mode, result) in item.rewrites where result.state == .pending {
+            item.rewrites[mode] = .failed("Stopped when cue-tip quit")
+        }
+        return item
+    }
+
+    /// Writes any pending change now. Call at quit.
+    func flush() {
+        guard let pending = saveScheduled else { return }
+        pending.cancel()
+        saveScheduled = nil
+        history?.save(items)
+    }
+
+    private func scheduleSave() {
+        guard history != nil, saveScheduled == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.saveScheduled = nil
+                self.history?.save(self.items)
+            }
+        }
+        saveScheduled = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.saveDelay, execute: work)
+    }
+
+    /// Every item, newest first; insertion order breaks ties.
+    var newestFirst: [QueueItem] {
+        items.enumerated()
+            .sorted { a, b in
+                if a.element.createdAt != b.element.createdAt { return a.element.createdAt > b.element.createdAt }
+                return a.offset > b.offset
+            }
+            .map(\.element)
+    }
 
     var groups: [QueueGroup] {
         var order: [QueueGroupKey] = []
@@ -93,11 +194,12 @@ final class QueueStore {
         items.first { $0.id == id }
     }
 
-    /// What auto-advance opens next: the oldest `.unplayed` item, else the oldest `.paused` one. Skips `excluding`.
+    /// What auto-advance opens next: the oldest `.unplayed` item, else the oldest `.paused` one, from this launch.
+    /// Skips `excluding`.
     func nextToAdvance(excluding excluded: UUID?) -> QueueItem? {
         // Oldest first; insertion order breaks ties.
         let candidates = items.enumerated()
-            .filter { $0.element.id != excluded }
+            .filter { $0.element.id != excluded && !restoredIDs.contains($0.element.id) }
             .sorted { a, b in
                 if a.element.createdAt != b.element.createdAt { return a.element.createdAt < b.element.createdAt }
                 return a.offset < b.offset
@@ -112,7 +214,8 @@ final class QueueStore {
                  text: String,
                  sessionID: String? = nil,
                  projectDir: String? = nil,
-                 createdAt: Date = Date()) -> QueueItem {
+                 createdAt: Date = Date(),
+                 rewrite: RewriteChoice = .rewrite) -> QueueItem {
         let projectName: String?
         if let dir = projectDir, !dir.isEmpty {
             let last = URL(fileURLWithPath: ProjectPalette.projectRoot(of: dir)).lastPathComponent
@@ -129,7 +232,7 @@ final class QueueStore {
             projectDir: (projectDir?.isEmpty ?? true) ? nil : projectDir,
             createdAt: createdAt,
             original: text,
-            rewrites: [.full: .pending],
+            rewrites: rewrite == .rewrite ? [.full: .pending] : [:],
             selectedMode: .full,
             selectedVersion: .speakable,
             playState: .unplayed,
@@ -154,6 +257,7 @@ final class QueueStore {
     func remove(_ id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         items.remove(at: index)
+        restoredIDs.remove(id)
         notify(.removed(id))
     }
 
@@ -164,6 +268,7 @@ final class QueueStore {
     }
 
     private func notify(_ change: Change) {
+        scheduleSave()
         for entry in observers.snapshot() where observers.contains(entry.id) {
             entry.handler(change)
         }

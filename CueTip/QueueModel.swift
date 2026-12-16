@@ -1,15 +1,17 @@
 import Foundation
 
-enum ItemSource: String, Sendable { case claudeCode, selection, clipboard, paste }
+enum ItemSource: String, Sendable, Codable { case claudeCode, selection, clipboard, paste }
 /// Which Claude Code hook sent a `.claudeCode` item (the socket message's `hook`).
-enum ClaudeHook: String, Sendable { case stop, permission, question }
-enum RewriteMode: String, CaseIterable, Sendable { case full, summary }
-enum RewriteState: Sendable, Equatable { case pending, ready, failed }
-enum PlayState: Sendable, Equatable { case unplayed, playing, paused, played }
-enum TextVersion: Sendable, Equatable { case speakable, original }
-enum FallbackMarker: Sendable, Equatable { case none, usedFallback }
+enum ClaudeHook: String, Sendable, Codable { case stop, permission, question }
+enum RewriteMode: String, CaseIterable, Sendable, Codable, CodingKeyRepresentable { case full, summary }
+enum RewriteState: String, Sendable, Equatable, Codable { case pending, ready, failed }
+enum PlayState: String, Sendable, Equatable, Codable { case unplayed, playing, paused, played }
+enum TextVersion: String, Sendable, Equatable, Codable { case speakable, original }
+enum FallbackMarker: String, Sendable, Equatable, Codable { case none, usedFallback }
+/// Whether a new item goes through the Haiku rewrite. `.skip` leaves it with no rewrite, so it plays its stripped original.
+enum RewriteChoice: String, Sendable, Codable { case rewrite, skip }
 
-struct RewriteResult: Sendable, Equatable {
+struct RewriteResult: Sendable, Equatable, Codable {
     var state: RewriteState
     var text: String?            // non-nil only when state == .ready; free of steering tags
     var cues: [SpeechCue] = []   // how to deliver `text`
@@ -28,7 +30,7 @@ struct RewriteResult: Sendable, Equatable {
     }
 }
 
-struct QueueItem: Identifiable, Sendable, Equatable {
+struct QueueItem: Identifiable, Sendable, Equatable, Codable {
     let id: UUID
     let source: ItemSource
     /// Set only for `.claudeCode` items.
@@ -58,6 +60,14 @@ struct QueueItem: Identifiable, Sendable, Equatable {
         return offset
     }
 
+    /// Whether the history window dims the item: anything started (paused partway or finished) but not the one playing.
+    var readState: ReadState {
+        switch playState {
+        case .unplayed, .playing: return .unread
+        case .paused, .played: return .read
+        }
+    }
+
     /// First ~120 characters of the stripped original, on a single line.
     var preview: String {
         let stripped = MarkdownStrip.strip(original)
@@ -69,6 +79,8 @@ struct QueueItem: Identifiable, Sendable, Equatable {
         return String(singleLine.prefix(limit)).trimmingCharacters(in: .whitespaces) + "…"
     }
 }
+
+enum ReadState: Sendable, Equatable { case unread, read }
 
 enum SpokenOrigin: Sendable, Equatable { case rewrite(RewriteMode), fallbackStrip, original }
 struct SpokenText: Sendable, Equatable {

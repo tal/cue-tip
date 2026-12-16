@@ -18,7 +18,7 @@ open build/Build/Products/Debug/cue-tip.app
 
 ## Glass tuning panel
 
-Open **Settings… → Playback** and click **Glass Tuning…**, or press ⌥⌘D (the default shortcut). The panel floats without taking focus. The Glass section controls rain, drop size, condensation, rebead time, bead darkness, and running drops.
+Open **Settings… → Playback** (in the History window) and click **Glass Tuning…**, or press ⌥⌘D (the default shortcut). The panel floats without taking focus. The Glass section controls rain, drop size, condensation, rebead time, bead darkness, and running drops.
 
 | Background control | Range (default) | Effect |
 |---|---|---|
@@ -76,10 +76,10 @@ To remove a saved key, clear its field and click **Remove**. For an empty field,
 
 Each queued response gets a card of the reading pane's rainy glass that slides in already tucked at the right edge of the reading pane's screen. Hover or focus a card to widen it and preview as many lines as fit at its fixed height. Click the card to open the full response in the reading pane.
 
-- The stack shows up to six cards, with up to three of the newest waiting turns per project. Cards fade out 45 seconds after their responses arrive by default. Change this in **Settings → Playback → Keep Response Cards On Screen** (15 seconds to 15 minutes, or until opened). Changes apply immediately, including to cards already showing. The countdown pauses while the Mac is locked or asleep. The responses stay in the queue.
+- The stack shows up to six cards, with up to three of the newest waiting turns per project. Cards fade out 45 seconds after their responses arrive by default. Change this in **Settings → Playback → Keep Response Cards On Screen** (15 seconds to 15 minutes, or until opened). Changes apply immediately, including to cards already showing. The countdown pauses while the Mac is locked or asleep. The responses stay in History.
 - The Glass and Background controls in the tuning panel apply to the cards as well as the pane. Waiting cards are fogged; the fog clears from a card while it is open. Cards show a still frame of the rain; they redraw only while their fog clears or returns. Dragging does not wipe a card. Without Metal, cards use a plain tinted blur.
 - The outer band uses the project colour. The inner band cycles through pink, blue and green for successive turns within each project. The expanded card also shows the project name, thread label and reading time. The project is the main checkout a session runs in, so a session in a linked git worktree (for example `claude-worktrees/eager-spence-1dede3`) shows and groups under its repo’s name.
-- Clicking a card loads that response into the reading pane and plays it. A finished item's card leaves the stack; the item stays in the queue window.
+- Clicking a card loads that response into the reading pane and plays it. A finished item's card leaves the stack; the item stays in History.
 - Switching away from a response partway leaves it paused. Within the original on-screen time, an eligible card returns peeking with a grey glyph and "paused · m:ss left". Clicking resumes from that word. If the spoken text changed since (a rewrite landed or the mode changed), it restarts from the top.
 - A new arrival never starts playing by itself when idle.
 - Every card shows a round **×** at its top left, even tucked. Hovering near it doesn't slide the card out, and a tucked card opens once the pointer rests on it for a moment. Click it to clear that card. Press and hold it for a menu: **Clear This One**, **Clear All**, or **Clear All and Pause for 5 Minutes**. Cleared responses stay in the queue; a card returns only if you play the response again and pause it partway. While paused, new responses get no card (even after the pause ends), and the menu bar menu shows **Resume Response Cards** to end the pause early. VoiceOver offers the same three as actions on the card.
@@ -87,6 +87,17 @@ Each queued response gets a card of the reading pane's rainy glass that slides i
 - **Auto-Advance to Next Response** (**Settings → Playback**, off by default): when a response finishes naturally (not skip or stop), the oldest unplayed item opens next, else the oldest paused one. Saved in `UserDefaults` as `autoAdvance` (`on` / `off`).
 - Project colours and thread labels are saved in `UserDefaults` under `responseCards.palette`. The turn colour cycle starts fresh when the app restarts.
 - The Card tunables are in the glass tuning panel (see above).
+
+## History
+
+**Open cue-tip…** in the menu bar menu opens the History window. Its sidebar has **History** at the top (with the unread count) and **Settings** at the bottom. History lists everything cue-tip has received (Claude turns, selections, clipboard and pasted text) in one flat list, newest first, on the right.
+
+- History is saved to `~/Library/Application Support/by.tal.cue-tip/history.json` and kept across launches until you remove items. If the file can't be read, cue-tip moves it aside as `history.unreadable-<time>.json` and starts empty.
+- Anything you have started counts as read, whether you finished it or paused partway. Read rows are dimmed. Unread rows have an accent dot; paused rows a small pause glyph.
+- Click a row to play it in voices-in-my-head, which shows the text. Click the playing row again to pause it, and once more to resume. Arrow keys only move the selection; Return plays it, Delete removes it. Right-click for **Play**, **Play from Start**, **Full Rewrite / Summary**, **Speakable / Original Text**, **Retry Rewrite** (or **Rewrite with Claude**), **Copy Text**, **Mark as Read / Unread** and **Remove from History**.
+- Items from earlier launches don't get response cards, and Auto-Advance skips them. A rewrite still in progress at quit shows as failed with **Retry**.
+- **Paste text to listen to** is a full-width box above the list. **Add** (⌘↩) adds it. With **Make speakable with Claude** checked, the text goes through the Speakable rewrite like everything else. Unchecked, it is read with its formatting removed. Saved in `UserDefaults` as `history.pasteRewrite`.
+- **Settings** at the bottom of the sidebar swaps the right side for the Speech, Playback and Key Bindings panes. There is no separate Settings window: **Settings…** (⌘,) opens this window on Settings.
 
 ## Menu bar
 

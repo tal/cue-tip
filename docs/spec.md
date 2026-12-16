@@ -4,7 +4,7 @@ Built from `intent.md` plus an interview on 2026-12-09. This document resolves t
 
 ## Summary
 
-cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queue of text to listen to. The **yapsody** Claude Code plugin sends each finished turn's last assistant message over a Unix domain socket. cue-tip rewrites it into speakable prose with Claude Haiku as soon as it arrives, and plays it through the selected speech model (Inworld by default) when you choose it. The **voices-in-my-head** floating bar highlights each word using the speech model's word timestamps.
+cue-tip is a menu bar macOS app (macOS 14+, AppKit) that keeps a history of text to listen to, saved on disk. The **yapsody** Claude Code plugin sends each finished turn's last assistant message over a Unix domain socket. cue-tip rewrites it into speakable prose with Claude Haiku as soon as it arrives, and plays it through the selected speech model (Inworld by default) when you choose it. The **voices-in-my-head** floating bar highlights each word using the speech model's word timestamps.
 
 ## Decisions
 
@@ -22,7 +22,7 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 | Rewrite failure, or still running at Play | Play a rules-based markdown strip of the original and mark the item |
 | Speech model | Picker above the voice picker: Inworld (default), Inworld Flash (added 2026-12-12), Cartesia, ElevenLabs, Kokoro (on device), Siri (macOS's own Siri voices, through a private API kept in the helper), System Voice (the standard macOS voices; `.apple` in code). The System Voice takes over, with a notice, when the selected model cannot speak. Added 2026-12-11. |
 | API keys | Inworld, Cartesia, ElevenLabs and Anthropic keys are entered in Settings (each speech key with its model) and saved in `UserDefaults`. Environment variables and `.env` files work as fallbacks. |
-| Persistence | In memory only. The queue clears on quit. |
+| Persistence | Saved forever to `~/Library/Application Support/<bundle id>/history.json` until the user removes items (added 2026-12-16). |
 | Auto-play | None by default. Everything waits in the queue. An opt-in **Auto-Advance** setting (off by default) opens the next waiting response when one finishes naturally. A new arrival never auto-opens when idle. |
 | Enqueue signal | A short, subtle sound. No notification and no badge. |
 | Other sources | Global hotkey to read the selection, clipboard, and a paste box in the window |
@@ -69,7 +69,7 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that holds an in-memory queu
 - Each connection carries one message. The app validates `version` and rejects payloads over 1 MB. A missing `hook` means `stop` (older plugins); an unknown one is rejected.
 - The app replies with `{"status":"queued"}` or `{"status":"rejected","reason":…}`. The hook ignores the reply.
 
-### 3. Queue (in memory)
+### 3. History
 
 ```swift
 enum ItemSource { case claudeCode, selection, clipboard, paste }
@@ -92,8 +92,13 @@ struct QueueItem {
 }
 ```
 
-- The sidebar groups items by session. Each group shows the project name, time and a short preview, newest first. Non-Claude items appear under "Other".
-- The queue holds no state on disk. Project colours and thread labels for cards are stored in `UserDefaults` under `responseCards.palette`.
+- The History window's sidebar is navigation: **History** (with the unread count) at the top, the **Settings** button at the bottom. The right side shows the selected page.
+- The History page has the paste box (full width) above one flat list, newest first. Each row shows the project name (or the source), the time, a short preview and tags (summary, original, rewriting…, rewrite failed, fallback). There is no detail pane: voices-in-my-head shows the text. Mode, version, rewrite retry, copy, read state and removal are in the row's context menu.
+- **Read state:** `ReadState` is `.unread` for `.unplayed`/`.playing` and `.read` for `.paused`/`.played`. Read rows are dimmed.
+- Clicking a row selects it and plays it. Clicking the current row toggles play/pause; while it is still loading, a click cancels it. The second click of a double-click is ignored. Arrow keys only move the selection. Return plays, Delete removes.
+- **Persistence:** `QueueStore(history: .standard)` loads `history.json` (`{version, items}`) at launch and saves after changes (debounced 0.5 s, flushed at quit, written atomically). An unreadable file is moved aside as `history.unreadable-<ts>.json`. On load, `.playing` becomes `.paused` and a pending rewrite becomes failed ("Stopped when cue-tip quit").
+- Items loaded at launch (`restoredIDs`) get no response cards and are skipped by Auto-Advance.
+- Project colours and thread labels for cards are stored in `UserDefaults` under `responseCards.palette`.
 - **Paused partway:** switching to another item while one is playing or paused past the start marks it `.paused` with a `resumeOffset` (a word offset captured before teardown) plus the spoken text it points into. Resuming plays from the offset; if the spoken text changed, it restarts from the top. Explicit stop and failure leave no offset.
 
 ### 4. Speakable rewrite
@@ -138,22 +143,21 @@ struct QueueItem {
 
 ### 6a. Response cards
 
-- Glass cards stack at the right edge of the reading pane's screen. The stack shows up to six cards, with up to three of the newest waiting turns per project. A card fades out a set time after its response arrives (45 seconds by default; 15 seconds to 15 minutes, or until opened, in Settings → Playback). The countdown pauses while the Mac is locked or asleep. The response stays in the queue.
+- Glass cards stack at the right edge of the reading pane's screen. The stack shows up to six cards, with up to three of the newest waiting turns per project. A card fades out a set time after its response arrives (45 seconds by default; 15 seconds to 15 minutes, or until opened, in Settings → Playback). The countdown pauses while the Mac is locked or asleep. The response stays in History.
 - Cards use the reading pane's rainy-glass shader and settings (`CueTip/Glass/CardGlass.swift`), with an 18pt corner radius, at 30 frames per second. Cards never animate at rest: a card draws only while its fog eases (opening or closing it) and briefly when its settings, size or visibility change, then freezes on its last frame. A tucked card has the paused pane's fog; an open card has the hovered pane's. Cards have no wipe gesture. Reduce Motion and Reduce Transparency apply as in the pane.
 - The outer band is coloured by project. The inner band cycles through three colours for successive turns in that project.
 - Cards enter tucked and stay 94pt tall. Hover or keyboard focus widens the card to show as many lines of the original response as fit. The glass panel controls peek width (68pt) and expanded card width (340pt).
-- Clicking a card loads the response into the pane as before. A finished item's card leaves; the item stays in the store and the queue window.
+- Clicking a card loads the response into the pane as before. A finished item's card leaves; the item stays in the store and the History window.
 - Paused-partway items can return as peeking cards with "paused · m:ss left" within their original on-screen time.
 - Every card has an 18pt × button at its top left, inside the tucked peek. The top-left corner around it (the × plus 6pt, short of the icon) never expands a tucked card; elsewhere a tucked card expands after the pointer rests on it 120 ms (at most 400 ms), and an open card stays open 150 ms after the pointer leaves so moving to the next card hands off at once. Click: clear this card. Press and hold (0.5 s): a menu with Clear This One, Clear All, Clear All and Pause for 5 Minutes. Cleared items stay in the store; playing one again undoes its dismissal. During a pause (wall-clock 5 minutes) arriving responses are cleared on arrival and stay cleared afterwards; the menu bar offers Resume Response Cards. The same three are VoiceOver custom actions.
 - Keyboard: ⌃⌥⌘R focuses the newest card; Up/Down move, Return/Space open, Delete clears (focus moves to the next card), Escape gives up focus.
-- Existing queue window and store are unchanged.
 
 ### 7. Other sources
 
 - **Selection hotkey:** reads the selected text from the frontmost app and enqueues it as `.selection`. It then starts playing at once, because the user asked for it explicitly.
 - **Clipboard:** a hotkey and a menu bar item enqueue the clipboard text and play it.
-- **Paste box:** a text field in the main window with an **Add** button.
-- The speakable rewrite applies to every source.
+- **Paste box:** a full-width text box at the top of the History page with an **Add** button and a **Make speakable with Claude** checkbox (`RewriteChoice.rewrite` / `.skip`). Skipped items have no rewrites and play the stripped original.
+- The speakable rewrite applies to every source, except pasted text with the checkbox off.
 
 ## Principles (from intent)
 
@@ -175,7 +179,7 @@ struct QueueItem {
 ## Out of scope for v1
 
 - Auto-play on arrival (Auto-Advance on finish is a setting, see Playback)
-- A persistent queue or history
+- ~~A persistent queue or history~~ (added 2026-12-16)
 - ~~A voice picker~~ (added 2026-12-09)
 - System notifications and badges (in-app response cards were added 2026-12-10)
 - `SubagentStop` items

@@ -1,115 +1,64 @@
 import AppKit
 import SwiftUI
 
+/// Speech, Playback and Key Bindings, as tabs the history window shows when its Settings button is on.
 @MainActor
-final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+final class SettingsViewController: NSTabViewController {
     private static let paneDefaultsKey = "settings.selectedPane"
-    private static let contentWidth: CGFloat = 520
-    private static let standardHeight: CGFloat = 244
-    private static let speechHeight: CGFloat = 770
-    private static let playbackHeight: CGFloat = 540
-    private static let bindingsHeight: CGFloat = 454
-    private static let notificationsHeight: CGFloat = 470
-    private let panes = SettingsTabViewController()
     private let keys = APIKeySettings()
     private let hotkeys: HotkeyManager
-    private var paneHeights: [ObjectIdentifier: CGFloat] = [:]
 
     init(playback: PlaybackController, hotkeys: HotkeyManager, glass: GlassSettingsStore, showGlassTuning: @escaping () -> Void) {
         self.hotkeys = hotkeys
-        let contentSize = NSSize(width: Self.contentWidth, height: Self.standardHeight)
-        let window = SettingsWindow(
-            contentRect: NSRect(origin: .zero, size: contentSize),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.toolbarStyle = .preference
-        window.titleVisibility = .visible
-        super.init(window: window)
-
-        panes.tabStyle = .toolbar
-        panes.canPropagateSelectedChildViewControllerTitle = false
-        addPane(NSHostingController(rootView: SpeechSettingsView(playback: playback, keys: keys)),
-                title: "Speech", icon: "waveform", height: Self.speechHeight)
+        super.init(nibName: nil, bundle: nil)
+        tabStyle = .segmentedControlOnTop
+        canPropagateSelectedChildViewControllerTitle = false
+        addPane(NSHostingController(rootView: SpeechSettingsView(playback: playback, keys: keys)), title: "Speech", icon: "waveform")
         addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback, keys: keys, glass: glass, showGlassTuning: showGlassTuning)),
-                title: "Playback", icon: "play.circle", height: Self.playbackHeight)
-        addPane(NSHostingController(rootView: NotificationSettingsView(glass: glass)),
-                title: "Notifications", icon: "drop", height: Self.notificationsHeight)
-        let keyBindings = NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys))
-        addPane(keyBindings, title: "Key Bindings", icon: "keyboard", height: Self.bindingsHeight)
-        window.recordKey = { [weak hotkeys] event in hotkeys?.record(event) ?? false }
-        panes.onSelection = { [weak self] item in
-            guard let self else { return }
-            hotkeys.cancelRecording()
-            updateWindow(for: item)
-            clearFocus()
-        }
-
-        let toolbar = NSToolbar(identifier: "CueTip.Settings")
-        toolbar.allowsUserCustomization = false
-        toolbar.autosavesConfiguration = false
-        toolbar.displayMode = .iconAndLabel
-        if #available(macOS 15.0, *) { toolbar.allowsDisplayModeCustomization = false }
-        window.toolbar = toolbar
-        window.contentViewController = panes
-        window.delegate = self
-
+                title: "Playback", icon: "play.circle")
+        addPane(NSHostingController(rootView: NotificationSettingsView(glass: glass)), title: "Notifications", icon: "drop")
+        addPane(NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys)), title: "Key Bindings", icon: "keyboard")
         let lastPane = UserDefaults.standard.integer(forKey: Self.paneDefaultsKey)
-        if panes.tabViewItems.indices.contains(lastPane) {
-            panes.selectedTabViewItemIndex = lastPane
-        }
-        updateWindow(for: panes.tabView.selectedTabViewItem)
-        window.center()
+        if tabViewItems.indices.contains(lastPane) { selectedTabViewItemIndex = lastPane }
     }
 
     required init?(coder: NSCoder) { nil }
 
-    override func showWindow(_ sender: Any?) {
-        if window?.isVisible == false { keys.reload() }
-        super.showWindow(sender)
-        window?.bringToFront()
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        pageWillShow()
+    }
+
+    /// Called by the history window each time it switches to Settings: its view is hidden and shown, not removed,
+    /// so `viewWillAppear` alone misses those switches.
+    func pageWillShow() {
+        keys.reload()
         clearFocus()
     }
 
-    func windowWillClose(_ notification: Notification) {
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
         hotkeys.cancelRecording()
-        UserDefaults.standard.set(panes.selectedTabViewItemIndex, forKey: Self.paneDefaultsKey)
     }
 
-    func windowDidResignKey(_ notification: Notification) {
+    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: tabViewItem)
         hotkeys.cancelRecording()
+        UserDefaults.standard.set(selectedTabViewItemIndex, forKey: Self.paneDefaultsKey)
+        clearFocus()
     }
 
     /// macOS focuses the first control when a pane appears. In the list of models, that ring would look like a selection.
     private func clearFocus() {
-        DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(nil) }
+        DispatchQueue.main.async { [weak self] in self?.view.window?.makeFirstResponder(nil) }
     }
 
-    private func updateWindow(for item: NSTabViewItem?) {
-        guard let window else { return }
-        window.title = item?.label ?? "cue-tip Settings"
-        let height = item?.viewController.flatMap { paneHeights[ObjectIdentifier($0)] } ?? Self.standardHeight
-        let size = NSSize(width: Self.contentWidth, height: height)
-        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
-        var bottom = window.frame.maxY - frame.height
-        if let screen = (window.screen ?? NSScreen.main)?.visibleFrame {
-            // A pane taller than the screen scrolls. Move the window up rather than let its end fall off the bottom.
-            frame.size.height = min(frame.height, screen.height)
-            bottom = min(max(window.frame.maxY - frame.height, screen.minY), screen.maxY - frame.height)
-        }
-        let origin = NSPoint(x: window.frame.minX, y: bottom)
-        window.setFrame(NSRect(origin: origin, size: frame.size), display: window.isVisible)
-    }
-
-    private func addPane(_ controller: NSViewController, title: String, icon: String, height: CGFloat? = nil) {
-        paneHeights[ObjectIdentifier(controller)] = height ?? Self.standardHeight
+    private func addPane(_ controller: NSViewController, title: String, icon: String) {
         controller.title = title
         let item = NSTabViewItem(viewController: controller)
         item.label = title
         item.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
-        panes.addTabViewItem(item)
+        addTabViewItem(item)
     }
 }
 
@@ -123,16 +72,8 @@ extension NSWindow {
     }
 }
 
-private final class SettingsTabViewController: NSTabViewController {
-    var onSelection: ((NSTabViewItem?) -> Void)?
-
-    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        super.tabView(tabView, didSelect: tabViewItem)
-        onSelection?(tabViewItem)
-    }
-}
-
-private final class SettingsWindow: NSWindow {
+/// A window that lets the hotkey recorder see key presses before any control does.
+final class KeyRecordingWindow: NSWindow {
     var recordKey: ((NSEvent) -> Bool)?
 
     override func sendEvent(_ event: NSEvent) {
@@ -242,7 +183,7 @@ private struct PlaybackSettingsView: View {
                     }
                 } label: {
                     Text("Keep Response Cards On Screen")
-                    Text("Dismissed responses stay in the queue.")
+                    Text("Dismissed responses stay in History.")
                 }
                 Picker(selection: $collapse) {
                     ForEach(PaneCollapse.allCases, id: \.self) { collapse in

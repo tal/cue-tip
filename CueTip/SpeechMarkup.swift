@@ -1,6 +1,6 @@
 import Foundation
 
-enum SpeechCueKind: Sendable, Equatable {
+enum SpeechCueKind: String, Sendable, Equatable, Codable {
     /// Changes the delivery until the next instruction or `[reset]`.
     case instruction
     /// Returns to the voice's normal delivery.
@@ -10,7 +10,7 @@ enum SpeechCueKind: Sendable, Equatable {
 }
 
 /// An Inworld steering tag lifted out of a rewrite, so the text shown on screen stays free of `[tags]`.
-struct SpeechCue: Sendable, Equatable {
+struct SpeechCue: Sendable, Equatable, Codable {
     /// UTF-16 offset in the clean text of the character the tag goes in front of.
     let offset: Int
     /// The tag without its brackets, e.g. `say warmly`.

@@ -24,7 +24,8 @@ final class RewriteService {
             guard let self else { return }
             switch change {
             case .inserted(let id):
-                self.schedule(Job(id: id, mode: .full))
+                // Items added with `RewriteChoice.skip` have no pending rewrite.
+                if self.store.item(id)?.rewrites[.full]?.state == .pending { self.schedule(Job(id: id, mode: .full)) }
             case .removed(let id):
                 self.drop(id)
             case .updated:

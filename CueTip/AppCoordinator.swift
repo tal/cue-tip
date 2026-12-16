@@ -7,15 +7,17 @@ final class AppCoordinator {
     let playback: PlaybackController
     let bar: FloatingBarController
 
-    var selectedItemIDProvider: (() -> UUID?)?
-
     private let socketServer: SocketServer
-    private lazy var hotkeys = HotkeyManager { [weak self] action in self?.handle(action) }
+    private(set) lazy var hotkeys = HotkeyManager { [weak self] action in self?.handle(action) }
     private var statusItem: StatusItemController?
-    private var window: NSWindow?
-    private lazy var settingsWindow = SettingsWindowController(
-        playback: playback, hotkeys: hotkeys, glass: bar.glassSettingsStore, showGlassTuning: { [weak bar] in bar?.showGlassTuning() }
-    )
+    /// Made the first time it is opened.
+    private var openedHistoryWindow: HistoryWindowController?
+    private var historyWindow: HistoryWindowController {
+        if let openedHistoryWindow { return openedHistoryWindow }
+        let made = HistoryWindowController(coordinator: self)
+        openedHistoryWindow = made
+        return made
+    }
     private var storeToken: ObservationToken?
     private var finishObserver: NSObjectProtocol?
     private var responseStack: ResponseStackController?
@@ -26,7 +28,7 @@ final class AppCoordinator {
     }()
 
     init() {
-        let store = QueueStore()
+        let store = QueueStore(history: .standard)
         self.store = store
         self.rewrites = RewriteService(store: store)
         self.playback = PlaybackController(store: store)
@@ -110,30 +112,21 @@ final class AppCoordinator {
         playback.stop()
         hotkeys.unregisterAll()
         responseStack?.shutdown()
+        store.flush()
         if let finishObserver { NotificationCenter.default.removeObserver(finishObserver) }
         finishObserver = nil
     }
 
     // MARK: Window
 
+    /// Opens the history window on whatever it showed last.
     func openMainWindow() {
-        if window == nil {
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
-            window.title = "cue-tip"
-            window.minSize = NSSize(width: 760, height: 520)
-            window.isReleasedWhenClosed = false
-            let controller = QueueViewController(coordinator: self)
-            window.contentViewController = controller
-            selectedItemIDProvider = { [weak controller] in controller?.selectedItemID }
-            window.center()
-            self.window = window
-        }
-        window?.bringToFront()
+        historyWindow.show(nil)
+    }
+
+    func makeSettingsViewController() -> SettingsViewController {
+        SettingsViewController(playback: playback, hotkeys: hotkeys, glass: bar.glassSettingsStore,
+                               showGlassTuning: { [weak bar] in bar?.showGlassTuning() })
     }
 
     /// When "Clear All and Pause" on a response card ends, or nil if cards aren't paused.
@@ -141,8 +134,9 @@ final class AppCoordinator {
 
     func resumeResponseCards() { responseStack?.resumeCards() }
 
+    /// Settings live in the history window, behind the button at the bottom of its sidebar.
     func openSettings() {
-        settingsWindow.showWindow(nil)
+        historyWindow.show(.settings)
     }
 
     // MARK: Actions
@@ -164,16 +158,21 @@ final class AppCoordinator {
     func playPauseFromHotkey() {
         if playback.currentItemID != nil {
             playback.togglePlayPause()
-        } else if let id = selectedItemIDProvider?(), store.item(id) != nil {
+        } else if let id = historyWindowSelection, store.item(id) != nil {
             // A paused-partway item picks up at its word; anything else plays from the top.
             playback.resume(id)
-        } else if let newest = store.items.last(where: { $0.playState == .unplayed }) {
+        } else if let newest = store.items.last(where: { $0.playState == .unplayed && !store.restoredIDs.contains($0.id) }) {
             playback.play(newest.id)
-        } else if let paused = store.items.last(where: { $0.playState == .paused }) {
+        } else if let paused = store.items.last(where: { $0.playState == .paused && !store.restoredIDs.contains($0.id) }) {
             playback.resume(paused.id)
         } else {
             NSSound.beep()
         }
+    }
+
+    /// The item selected in the history window, if it has been opened and shows an item.
+    private var historyWindowSelection: UUID? {
+        openedHistoryWindow?.selectedItemID
     }
 
     func readSelection() {

@@ -16,7 +16,7 @@
 		A0000000000000000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000092); runOnlyForDeploymentPostprocessing = 0; };
 		A0000000000000000000000B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000094); runOnlyForDeploymentPostprocessing = 0; };
 		A0000000000000000000000C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
-		A0000000000000000000000D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueViewController.swift; sourceTree = "<group>"; };
+		A0000000000000000000000D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewController.swift; sourceTree = "<group>"; };
 		A0000000000000000000000E = {isa = PBXBuildFile; fileRef = A0000000000000000000000C; };
 		A0000000000000000000000F = {isa = PBXBuildFile; fileRef = A0000000000000000000000D; };
 		A00000000000000000000010 = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; MACOSX_DEPLOYMENT_TARGET = 14.0; SDKROOT = macosx; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ONLY_ACTIVE_ARCH = YES; DEBUG_INFORMATION_FORMAT = dwarf; }; name = Debug; };
@@ -73,7 +73,7 @@
 		A00000000000000000000071 = {isa = PBXBuildFile; fileRef = A00000000000000000000070; };
 		A00000000000000000000072 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseStackController.swift; sourceTree = "<group>"; };
 		A00000000000000000000073 = {isa = PBXBuildFile; fileRef = A00000000000000000000072; };
-		A00000000000000000000074 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
+		A00000000000000000000074 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
 		A00000000000000000000075 = {isa = PBXBuildFile; fileRef = A00000000000000000000074; };
 		A000000000000000000000A0 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechMarkup.swift; sourceTree = "<group>"; };
 		A000000000000000000000A1 = {isa = PBXBuildFile; fileRef = A000000000000000000000A0; };
