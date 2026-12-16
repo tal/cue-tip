@@ -30,6 +30,24 @@ The raindrop on each response card used to be amber for every fresh card. It is 
 
 - The first pass read "type of notification" as `ItemSource` (Claude Code / selection / clipboard / paste). Tal meant the different Claude hooks. The per-source colours were kept for non-Claude items at Tal's request. Idle prompts and subagent stops were offered as card types and turned down.
 
+## Plugin ships in the app, unversioned
+
+- Tal asked for no plugin version, with Claude Code always using the plugin bundled in the app. The 1.1.0 bump from earlier in the day was dropped, along with `version` itself.
+- A new build phase, "Bundle yapsody Plugin", copies `plugins/` (marketplace and plugin) to `cue-tip.app/Contents/Resources/plugins` with `rsync --delete`.
+- `PluginLink` runs at launch and keeps `~/Library/Application Support/CueTip/plugins` a symlink to the running app's bundled copy. It swaps the link atomically and won't replace a real folder at that path.
+- Claude Code's docs say a plugin from a marketplace added by local path loads in place at each session start and ignores its version. Added from the symlink path, the hooks follow whichever app launched last.
+- Found: the existing install was added from `/Users/tal/Projects/cue-tip/plugins` and was still copied into `~/.claude/plugins/cache/tal-local/yapsody/1.0.0`. It needs re-adding from the link path (README has the commands). The docs don't say whether Claude Code follows the symlink or resolves it to the bundle path when adding; either way it ends up at an app bundle.
+- Not verified yet: the link being created by a launched build, or Claude Code loading the plugin through it.
+
+## The app registers the plugin itself
+
+- Tal didn't want users adding anything by hand. On first launch `PluginLink` now finds the `claude` CLI (the usual install paths first, then `zsh -lc 'command -v claude'`) and runs it in the background:
+  - `plugin marketplace add <link>`, after removing a `tal-local` marketplace that points anywhere else
+  - `plugin install yapsody@tal-local`, unless it's already installed at user scope
+- It succeeds once per user (`yapsodyRegistration` in UserDefaults goes from `pending` to `registered`), so a later uninstall in Claude Code sticks. Failures are logged, and it tries again at the next launch.
+- At Tal's request, the old install was removed (`claude plugin uninstall yapsody@tal-local`, `claude plugin marketplace remove tal-local`). Until a build from this branch launches, no yapsody hooks run.
+- Not verified: an actual launch doing the registration. Installing by hand to test it was blocked by the permission classifier.
+
 ## Drop colours are configurable
 
 - New Settings pane, **Notifications**, with a "Raindrop Colors" section: one row per `CardKind`, using the highlight colour's six preset swatches plus a custom colour well, and a Restore Defaults button.

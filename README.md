@@ -171,13 +171,11 @@ Read Selection needs Accessibility access: it reads the selection through the AX
 
 The plugin sends Claude Code notifications to the app over a Unix socket at `~/Library/Application Support/CueTip/cuetip.sock` (mode `600`): each finished main-agent turn (`Stop`), permission prompts (`Notification`) and `AskUserQuestion` calls (`PreToolUse`). Each card's raindrop is coloured by the hook that sent it. The app plays a soft Tink and adds the item. The hook always exits 0 silently, even if the app is not running. Subagents are skipped.
 
-- Try it for one session: `claude --plugin-dir /path/to/cue-tip/plugins/yapsody`
+The plugin ships inside the app (`Contents/Resources/plugins`) and has no version. On every launch the app points `~/Library/Application Support/CueTip/plugins` at its own bundled copy. Claude Code loads plugins from a local-path marketplace in place, so the hooks always match the app that ran last, from the next Claude session (or `/reload-plugins`).
+
+- No setup: on first launch the app registers the plugin itself with the `claude` CLI (`plugin marketplace add` on the link path, then `plugin install yapsody@tal-local`). It does this once per user, so uninstalling the plugin in Claude Code sticks. To redo it: `defaults delete by.tal.cue-tip yapsodyRegistration` and relaunch.
+- Try the source checkout for one session: `claude --plugin-dir /path/to/cue-tip/plugins/yapsody`
 - Validate: `claude plugin validate /path/to/cue-tip/plugins/yapsody`
-- Install permanently, inside Claude Code:
-  ```
-  /plugin marketplace add /path/to/cue-tip/plugins
-  /plugin install yapsody@tal-local
-  ```
 
 ## Why the sandbox is off
 
