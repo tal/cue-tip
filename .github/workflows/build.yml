@@ -1,0 +1,59 @@
+name: Build
+
+# Build check only: unsigned universal Release build. No artifacts, no release.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "changelog/**"
+      - "docs/**"
+      - "**/*.md"
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "changelog/**"
+      - "docs/**"
+      - "**/*.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Xcode 27 image (27.0 / 27.1 / 27.2); ci-xcode-setup.sh selects the
+    # highest stable one, matching the Xcode 27.2 used locally. macos-26 tops
+    # out at Xcode 26.6.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Select Xcode and install Metal toolchain
+        run: scripts/ci-xcode-setup.sh
+
+      - name: Build (unsigned, universal, Release)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project CueTip.xcodeproj \
+            -scheme cue-tip \
+            -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -destination 'generic/platform=macOS' \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Check architectures
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release/cue-tip.app"
+          for bin in "$app/Contents/MacOS/cue-tip" "$app/Contents/Helpers/CueTipSpeechService"; do
+            archs="$(lipo -archs "$bin")"
+            echo "$bin: $archs"
+            [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || { echo "::error::$bin is not universal"; exit 1; }
+          done

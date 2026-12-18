@@ -197,3 +197,50 @@ The app is not sandboxed (`ENABLE_APP_SANDBOX = NO`), and the helper has no enti
 - A sandboxed app cannot post synthetic key events (the ⌘C fallback) or read other apps' selections via Accessibility in a useful way.
 - The socket must live at a fixed path the hook can find, outside a container.
 - A helper with `app-sandbox` + `inherit` entitlements traps at launch (exit 133) under an unsandboxed parent.
+
+## Releases
+
+GitHub Actions has two workflows:
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| `.github/workflows/build.yml` | Push or pull request to `main` (not for changes only to `changelog/`, `docs/` or `*.md`) | Unsigned universal Release build, as a check. No artifacts. |
+| `.github/workflows/release.yml` | Push to `release`, or **Run workflow** on the `release` branch | Universal build, Developer ID signing, notarization, stapling and a GitHub Release with `cue-tip-macOS-universal.zip` and its SHA-256 |
+
+### Cutting a release
+
+Fast-forward `release` to `main` and push it:
+
+```sh
+git fetch origin
+git push origin origin/main:release
+```
+
+- The release job refuses to run on any other branch.
+- Only one release runs at a time (`concurrency: release` on the job), so two quick pushes don't race. GitHub keeps one pending run per group: a newer pending release replaces an older pending one rather than queuing behind it. A replaced run still uses up its run number, so build numbers can skip; they stay unique and increasing.
+- To change the version, edit `MARKETING_VERSION` on the **cue-tip** target and push that to `main` first.
+
+### Tags and build numbers
+
+- Tag: `v<MARKETING_VERSION>-build.<run number>`, for example `v0.1.0-build.7`. The run number is the Release workflow's `github.run_number`.
+- The same run number is set as `CURRENT_PROJECT_VERSION` (`CFBundleVersion`) at build time. The project file keeps `1`.
+- Release notes are written by `scripts/release-notes.sh` from the commits since the previous `v*-build.*` tag (all commits for the first release). It asks `claude-haiku-5-5` through the Anthropic Messages API for a summary. Without a key, or if the call fails, the notes are the list of commit subjects. Try it locally with `scripts/release-notes.sh "<previous tag or empty>" v0.1.0-build.0`. `RELEASE_NOTES_MODE=commits` skips the API.
+
+### Secrets
+
+Set these on the repo (**Settings → Secrets and variables → Actions**) or with `gh secret set`:
+
+| Secret | What it is | How to produce it |
+|---|---|---|
+| `DEVELOPER_ID_P12_BASE64` | The **Developer ID Application** certificate and its private key, as a base64 `.p12` | The 2026-12-11 release was signed with a **cloud-managed** Developer ID certificate, whose private key can't be exported, so first create one with a local private key (Account Holder role needed): **Xcode → Settings → Accounts → Manage Certificates → + → Developer ID Application**, or a CSR at [developer.apple.com/account/resources/certificates](https://developer.apple.com/account/resources/certificates). Check it with `security find-identity -v -p codesigning`. Then in Keychain Access, under **My Certificates**, export "Developer ID Application: … (54JQ6X759W)" as `cert.p12` with a password. Then `base64 -i cert.p12 \| gh secret set DEVELOPER_ID_P12_BASE64` (or `base64 -i cert.p12 \| pbcopy` and paste it). |
+| `DEVELOPER_ID_P12_PASSWORD` | The password chosen on export | `gh secret set DEVELOPER_ID_P12_PASSWORD` (prompts for the value) |
+| `ASC_API_KEY_ID` | App Store Connect API key ID | [App Store Connect → Users and Access → Integrations → Team Keys](https://appstoreconnect.apple.com/access/integrations/api): create a key with the **Developer** role. `gh secret set ASC_API_KEY_ID --body <KEY_ID>` |
+| `ASC_API_ISSUER_ID` | Issuer ID shown above the key list | `gh secret set ASC_API_ISSUER_ID --body <ISSUER_ID>` |
+| `ASC_API_KEY_P8_BASE64` | The downloaded `AuthKey_<KEY_ID>.p8`, base64 (it can be downloaded only once) | `base64 -i AuthKey_<KEY_ID>.p8 \| gh secret set ASC_API_KEY_P8_BASE64` |
+| `ANTHROPIC_API_KEY` | Anthropic API key for the release notes (optional) | Create one in the [Claude Console](https://platform.claude.com/settings/keys). `gh secret set ANTHROPIC_API_KEY` |
+
+Optional repository variable: `APPLE_TEAM_ID` (defaults to `54JQ6X759W`), set with `gh variable set APPLE_TEAM_ID --body <TEAM_ID>`.
+
+- The workflow imports the certificate into a temporary keychain with a random password and writes the `.p8` to the runner's temp folder. A final `if: always()` step deletes both.
+- Only the release job gets `contents: write`. The build check has read-only access.
+- The build check doesn't need any secrets.

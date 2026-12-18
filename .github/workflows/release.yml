@@ -1,0 +1,235 @@
+name: Release
+
+# Pushing to the `release` branch builds a universal app, signs it with
+# Developer ID, notarizes and staples it, and publishes a GitHub Release
+# tagged v<MARKETING_VERSION>-build.<run_number>. See README → Releases.
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    # workflow_dispatch can be started from any ref; only release from `release`.
+    if: github.ref == 'refs/heads/release'
+    # Xcode 27 image (27.0 / 27.1 / 27.2); ci-xcode-setup.sh selects the
+    # highest stable one, matching the Xcode 27.2 used locally.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    # On the job, not the workflow, so skipped runs from other refs don't join
+    # the group. GitHub keeps one pending run per group: a newer pending
+    # release replaces an older pending one instead of queuing behind it.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID || '54JQ6X759W' }}
+      BUILD_NUMBER: ${{ github.run_number }}
+      ZIP_NAME: cue-tip-macOS-universal.zip
+    steps:
+      # The `runner` context isn't available in job-level env, so derive the
+      # temp paths here. First step, so the always() cleanup sees them.
+      - name: Set temp paths
+        run: |
+          {
+            echo "KEYCHAIN_PATH=$RUNNER_TEMP/cue-tip-release.keychain-db"
+            echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey.p8"
+            echo "OUT_DIR=$RUNNER_TEMP/release"
+          } >>"$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Select Xcode and install Metal toolchain
+        run: scripts/ci-xcode-setup.sh
+
+      - name: Compute version and tag
+        id: version
+        run: |
+          set -o pipefail
+          marketing_version="$(
+            xcodebuild -project CueTip.xcodeproj -scheme cue-tip -configuration Release \
+              -showBuildSettings -json 2>/dev/null \
+            | jq -r '[.[] | select(.target == "cue-tip")][0].buildSettings.MARKETING_VERSION // empty'
+          )"
+          [[ -n "$marketing_version" ]] || { echo "::error::Could not read MARKETING_VERSION"; exit 1; }
+          tag="v${marketing_version}-build.${BUILD_NUMBER}"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "::error::Tag $tag already exists"; exit 1
+          fi
+          # Nearest earlier release tag reachable from this commit (empty if none).
+          previous_tag="$(git describe --tags --abbrev=0 --match 'v*-build.*' HEAD 2>/dev/null || true)"
+          {
+            echo "marketing_version=$marketing_version"
+            echo "tag=$tag"
+            echo "previous_tag=$previous_tag"
+          } >>"$GITHUB_OUTPUT"
+          echo "Releasing $tag (previous: ${previous_tag:-none})"
+
+      - name: Import Developer ID certificate into a temporary keychain
+        env:
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          [[ -n "$P12_BASE64" ]] || { echo "::error::DEVELOPER_ID_P12_BASE64 is not set"; exit 1; }
+          keychain_password="$(openssl rand -base64 32)"
+          echo "::add-mask::$keychain_password"
+          p12="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$P12_BASE64" | base64 --decode >"$p12"
+
+          security create-keychain -p "$keychain_password" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$keychain_password" "$KEYCHAIN_PATH"
+          security import "$p12" -k "$KEYCHAIN_PATH" -P "$P12_PASSWORD" -f pkcs12 -t cert \
+            -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$KEYCHAIN_PATH" >/dev/null
+          # Put the temp keychain first in the search list, keeping the existing ones.
+          existing="$(security list-keychains -d user | tr -d '"' | xargs)"
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $existing
+          rm -f "$p12"
+
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" | tee /dev/stderr \
+            | grep -q "Developer ID Application" \
+            || { echo "::error::No Developer ID Application identity in the .p12"; exit 1; }
+
+      - name: Write App Store Connect API key
+        env:
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+        run: |
+          [[ -n "$ASC_API_KEY_P8_BASE64" ]] || { echo "::error::ASC_API_KEY_P8_BASE64 is not set"; exit 1; }
+          mkdir -p "$(dirname "$ASC_KEY_PATH")"
+          umask 077
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 --decode >"$ASC_KEY_PATH"
+
+      - name: Archive (universal, Developer ID, hardened runtime)
+        run: |
+          set -o pipefail
+          mkdir -p "$OUT_DIR"
+          # Manual signing with the imported Developer ID identity. The project
+          # uses Automatic signing, which would want an Apple Development
+          # certificate on the runner. SKIP_INSTALL=YES on the helper target
+          # keeps this a macOS App archive (see changelog 2026-12-11).
+          xcodebuild \
+            -project CueTip.xcodeproj \
+            -scheme cue-tip \
+            -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$OUT_DIR/cue-tip.xcarchive" \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN_PATH --timestamp" \
+            ENABLE_HARDENED_RUNTIME=YES \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            archive
+
+      - name: Export Developer ID app
+        # Manual signing with the keychain identity and no provisioning profile,
+        # so no developer-portal access; the API key is for notarytool only.
+        run: |
+          set -o pipefail
+          plist="$OUT_DIR/ExportOptions.plist"
+          /usr/libexec/PlistBuddy -c "Add :method string developer-id" \
+            -c "Add :destination string export" \
+            -c "Add :signingStyle string manual" \
+            -c "Add :signingCertificate string Developer ID Application" \
+            -c "Add :teamID string $APPLE_TEAM_ID" \
+            "$plist"
+          xcodebuild -exportArchive \
+            -archivePath "$OUT_DIR/cue-tip.xcarchive" \
+            -exportOptionsPlist "$plist" \
+            -exportPath "$OUT_DIR/export"
+          echo "APP_PATH=$OUT_DIR/export/cue-tip.app" >>"$GITHUB_ENV"
+
+      - name: Verify signature and architectures
+        run: |
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          for bin in "$APP_PATH/Contents/MacOS/cue-tip" "$APP_PATH/Contents/Helpers/CueTipSpeechService"; do
+            codesign --verify --strict --verbose=2 "$bin"
+            info="$(codesign -dvv "$bin" 2>&1)"
+            echo "$info" | grep -E "^(Authority|TeamIdentifier|flags|Timestamp)" || true
+            echo "$info" | grep -q "Authority=Developer ID Application" || { echo "::error::$bin not signed with Developer ID"; exit 1; }
+            echo "$info" | grep -q "(runtime)" || { echo "::error::$bin lacks hardened runtime"; exit 1; }
+            echo "$info" | grep -q "^Timestamp=" || { echo "::error::$bin lacks a secure timestamp"; exit 1; }
+            archs="$(lipo -archs "$bin")"
+            [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || { echo "::error::$bin is not universal ($archs)"; exit 1; }
+          done
+          echo "Entitlements:"
+          codesign -d --entitlements - "$APP_PATH" 2>/dev/null || true
+          codesign -d --entitlements - "$APP_PATH/Contents/Helpers/CueTipSpeechService" 2>/dev/null || true
+
+      - name: Notarize
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          submit_zip="$OUT_DIR/notarize-submission.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$submit_zip"
+          xcrun notarytool submit "$submit_zip" \
+            --key "$ASC_KEY_PATH" --key-id "$ASC_API_KEY_ID" --issuer "$ASC_API_ISSUER_ID" \
+            --wait --timeout 45m --output-format json | tee "$OUT_DIR/notarize.json"
+          status="$(jq -r '.status // empty' "$OUT_DIR/notarize.json")"
+          submission_id="$(jq -r '.id // empty' "$OUT_DIR/notarize.json")"
+          if [[ "$status" != "Accepted" ]]; then
+            echo "::error::Notarization status: ${status:-unknown}"
+            if [[ -n "$submission_id" ]]; then
+              xcrun notarytool log "$submission_id" \
+                --key "$ASC_KEY_PATH" --key-id "$ASC_API_KEY_ID" --issuer "$ASC_API_ISSUER_ID" || true
+            fi
+            exit 1
+          fi
+          rm -f "$submit_zip"
+
+      - name: Staple and check Gatekeeper
+        run: |
+          xcrun stapler staple "$APP_PATH"
+          xcrun stapler validate "$APP_PATH"
+          spctl --assess --type execute --verbose=4 "$APP_PATH"
+
+      - name: Zip stapled app
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$OUT_DIR/$ZIP_NAME"
+          (cd "$OUT_DIR" && shasum -a 256 "$ZIP_NAME" | tee "$ZIP_NAME.sha256")
+
+      - name: Generate release notes
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
+          NEW_TAG: ${{ steps.version.outputs.tag }}
+        # Must not fail after a notarized build: fall back to a commit list.
+        run: |
+          scripts/release-notes.sh "$PREVIOUS_TAG" "$NEW_TAG" >"$OUT_DIR/notes.md" \
+            || git log --no-merges --format='- %s (%h)' -n 50 >"$OUT_DIR/notes.md"
+          cat "$OUT_DIR/notes.md"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+        run: |
+          gh release create "$TAG" \
+            "$OUT_DIR/$ZIP_NAME" "$OUT_DIR/$ZIP_NAME.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "cue-tip $MARKETING_VERSION (build $BUILD_NUMBER)" \
+            --notes-file "$OUT_DIR/notes.md"
+
+      - name: Clean up keychain and keys
+        if: always()
+        run: |
+          if [[ -n "${KEYCHAIN_PATH:-}" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          fi
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/developer-id.p12"
