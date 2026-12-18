@@ -7,7 +7,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let contentWidth: CGFloat = 520
     private static let standardHeight: CGFloat = 244
     private static let speechHeight: CGFloat = 770
-    private static let playbackHeight: CGFloat = 480
+    private static let playbackHeight: CGFloat = 540
     private static let bindingsHeight: CGFloat = 454
     private static let notificationsHeight: CGFloat = 470
     private let panes = SettingsTabViewController()
@@ -210,6 +210,7 @@ private struct PlaybackSettingsView: View {
     @AppStorage(PlaybackController.rateDefaultsKey) private var rate = 1.0
     @AppStorage(AutoAdvance.defaultsKey) private var autoAdvance = AutoAdvance.defaultValue
     @AppStorage(CardLinger.defaultsKey) private var linger = CardLinger.defaultValue
+    @AppStorage(PaneCollapse.defaultsKey) private var collapse = PaneCollapse.defaultValue
 
     var body: some View {
         Form {
@@ -242,6 +243,14 @@ private struct PlaybackSettingsView: View {
                 } label: {
                     Text("Keep Response Cards On Screen")
                     Text("Dismissed responses stay in the queue.")
+                }
+                Picker(selection: $collapse) {
+                    ForEach(PaneCollapse.allCases, id: \.self) { collapse in
+                        Text(collapse.displayName).tag(collapse)
+                    }
+                } label: {
+                    Text("Collapse Reading Pane")
+                    Text("Folds the pane to its top bar after it finishes reading. Double-click the top bar to fold or open it.")
                 }
             }
             Section {

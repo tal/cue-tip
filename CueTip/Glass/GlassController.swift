@@ -12,7 +12,10 @@ final class GlassController {
         case wiping(last: CGPoint)
     }
 
-    private enum HitKind { case control, glass }
+    enum HitKind { case control, grip, glass }
+    /// `.live` animates every frame. `.still` draws one frame, then freezes until the glass's size, scale or visibility
+    /// changes, when it draws one more.
+    enum Activity { case live, still }
 
     let settingsStore: GlassSettingsStore
 
@@ -32,6 +35,10 @@ final class GlassController {
     private var wipe: WipeGesture = .idle
 
     private weak var effect: NSVisualEffectView?
+    private var gripTop: NSLayoutConstraint?
+    var activity: Activity = .live {
+        didSet { glassView?.animation = .running }
+    }
     private weak var textBandView: NSView?
     private weak var glassView: RainGlassView?
     private let grip = GripView()
@@ -67,8 +74,10 @@ final class GlassController {
         textBandView = textBand
 
         effect.addSubview(grip, positioned: .below, relativeTo: nil)
+        let gripTop = grip.topAnchor.constraint(equalTo: effect.topAnchor, constant: gripTopInset)
+        self.gripTop = gripTop
         NSLayoutConstraint.activate([
-            grip.topAnchor.constraint(equalTo: effect.topAnchor, constant: gripTopInset),
+            gripTop,
             grip.heightAnchor.constraint(equalToConstant: GlassMetrics.gripHitHeight),
             grip.widthAnchor.constraint(equalToConstant: GlassMetrics.gripHitWidth),
             grip.centerXAnchor.constraint(equalTo: effect.centerXAnchor),
@@ -78,9 +87,15 @@ final class GlassController {
         if let view = RainGlassView(glassFrame: effect.bounds) {
             effect.addSubview(view, positioned: .below, relativeTo: nil)
             view.onHoverChange = { [weak self] in self?.hover = $0 }
+            view.onFrameStale = { [weak view] in view?.animation = .running }
             view.renderer.frameInputProvider = { [weak self] dt in self?.nextFrameInput(dt: dt) }
             glassView = view
         }
+    }
+
+    /// Distance from the top of the glass to the top of the grip's hit area.
+    func setGripTopInset(_ inset: CGFloat) {
+        gripTop?.constant = inset
     }
 
     func toggleTuningPanel() {
@@ -104,13 +119,15 @@ final class GlassController {
     // MARK: Per-frame input
 
     private func nextFrameInput(dt: Float) -> GlassFrameInput? {
+        // Still glass freezes on the frame being drawn now.
+        if activity == .still { glassView?.animation = .frozen }
         fog.advance(dt: dt, condensation: settingsStore.settings.condensation, phase: phase, hover: hover)
         let brush = pendingStroke
         pendingStroke = .idle
         let reading = readingProvider?(TimeInterval(dt))
         return GlassFrameInput(
             settings: settingsStore.settings,
-            cornerRadius: GlassMetrics.cornerRadius,
+            cornerRadius: effect?.layer?.cornerRadius ?? GlassMetrics.cornerRadius,
             fog: fog.level,
             motion: motion,
             transparency: transparency,
@@ -144,7 +161,7 @@ final class GlassController {
         switch event.type {
         case .leftMouseDown:
             switch hitKind(for: event) {
-            case .control: wipe = .excluded
+            case .control, .grip: wipe = .excluded
             case .glass: wipe = .pending(start: point)
             }
         case .leftMouseDragged:
@@ -169,12 +186,13 @@ final class GlassController {
     }
 
     /// Buttons, scrollers and the grip act on clicks; everything else (labels, text) is glass.
-    private func hitKind(for event: NSEvent) -> HitKind {
+    func hitKind(for event: NSEvent) -> HitKind {
         guard let effect else { return .glass }
         let point = effect.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
         var view = effect.hitTest(point)
         while let current = view {
-            if current is NSButton || current is NSScroller || current is GripView { return .control }
+            if current is GripView { return .grip }
+            if current is NSButton || current is NSScroller { return .control }
             view = current.superview
         }
         return .glass

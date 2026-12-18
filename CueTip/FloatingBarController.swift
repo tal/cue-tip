@@ -6,6 +6,50 @@ private let flickLog = Logger(subsystem: "cue-tip", category: "flick")
 enum FloatingBarReason: Equatable { case playback, hotkey, relaunch }
 enum FloatingBarVisibility: Equatable { case hidden, visible(FloatingBarReason) }
 
+/// How long the reading pane stays open after it finishes reading before it collapses to its header strip.
+/// Persisted; a double-click on the header strip collapses or opens it at any time.
+enum PaneCollapse: String, CaseIterable {
+    case seconds5 = "5s"
+    case seconds10 = "10s"
+    case seconds15 = "15s"
+    case seconds30 = "30s"
+    case minute1 = "1m"
+    case minutes5 = "5m"
+    case never
+
+    static let defaultsKey = "readingPane.collapseAfter"
+    static let defaultValue = PaneCollapse.seconds15
+
+    static var saved: PaneCollapse {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(PaneCollapse.init(rawValue:)) ?? defaultValue
+    }
+
+    /// `nil` means the pane never collapses on its own.
+    var delay: TimeInterval? {
+        switch self {
+        case .seconds5: return 5
+        case .seconds10: return 10
+        case .seconds15: return 15
+        case .seconds30: return 30
+        case .minute1: return 60
+        case .minutes5: return 300
+        case .never: return nil
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .seconds5: return "After 5 seconds"
+        case .seconds10: return "After 10 seconds"
+        case .seconds15: return "After 15 seconds"
+        case .seconds30: return "After 30 seconds"
+        case .minute1: return "After 1 minute"
+        case .minutes5: return "After 5 minutes"
+        case .never: return "Never"
+        }
+    }
+}
+
 /// Non-activating, always-on-top panel. It never becomes main and never activates the app. A click on it makes it key
 /// (a non-activating panel can be key while another app stays active) so Space can toggle playback.
 private final class FloatingBarPanel: NSPanel {
@@ -14,12 +58,15 @@ private final class FloatingBarPanel: NSPanel {
     var mouseEventTap: ((NSEvent) -> Void)?
     var spaceHandler: (() -> Void)?
     var scrollTap: ((NSEvent) -> Void)?
+    /// Asked about every double-click before anything else sees it; true consumes it.
+    var doubleClickTap: ((NSEvent) -> Bool)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
             if !isKeyWindow { makeKey() }
+            if event.clickCount == 2, doubleClickTap?(event) == true { return }
             mouseEventTap?(event)
         case .leftMouseDragged, .leftMouseUp:
             mouseEventTap?(event)
@@ -36,6 +83,15 @@ private final class FloatingBarPanel: NSPanel {
             break
         }
         super.sendEvent(event)
+    }
+}
+
+/// Holds the pane's header, text and controls at the open pane's size, so collapsing hides one view. Clicks on its
+/// empty space fall through to the grip and the glass beneath it.
+private final class PaneChromeView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
     }
 }
 
@@ -59,6 +115,31 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private enum FlickAxis { case horizontal, vertical }
     private enum FlickRegion { case readingText, chrome }
     private enum FlickState { case idle, tracking(FlickRegion), spent }
+    private enum PaneSize {
+        case expanded, collapsed
+
+        var toggled: PaneSize {
+            switch self {
+            case .expanded: return .collapsed
+            case .collapsed: return .expanded
+            }
+        }
+    }
+    private enum ResizeAnimation { case animated(TimeInterval, CAMediaTimingFunctionName), immediate }
+    private enum HorizontalAnchor { case left, center, right }
+
+    /// The collapsed pane is a pill around just the grip bar, with half the open pane's padding around the bar: the
+    /// open pane pads it by half the grip's hit area plus `outerInset`.
+    private static let collapsedSize = NSSize(
+        width: (GlassMetrics.gripBarSize.width + GlassMetrics.gripHitWidth) / 2 + outerInset,
+        height: (GlassMetrics.gripBarSize.height + GlassMetrics.gripHitHeight) / 2 + outerInset
+    )
+    private static let collapsedCornerRadius = collapsedSize.height / 2
+    private static let expandedMask = roundedMask(radius: GlassMetrics.cornerRadius)
+    private static let collapsedMask = roundedMask(radius: collapsedCornerRadius)
+    private static let collapseAnimationDuration: TimeInterval = 0.2
+    /// How close to a screen edge counts as against it: flicked panes sit `cornerMargin` in, dragged ones closer.
+    private static let edgeSnapDistance: CGFloat = cornerMargin + 4
 
     /// Finger travel (points) a trackpad gesture needs before its momentum counts as a flick.
     private static let flickMinTravel: CGFloat = 24
@@ -95,6 +176,13 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private var screenObserver: NSObjectProtocol?
     private var flickState: FlickState = .idle
     private var flickTravel = CGVector.zero
+    private var paneSize: PaneSize = .expanded
+    /// Counts resizes, so a resize interrupted by a newer one skips its completion.
+    private var resizeGeneration = 0
+    private var collapseTask: Task<Void, Never>?
+    private let chrome = PaneChromeView()
+    /// The strip above the text: name, grip and model. A double-click there collapses the pane.
+    private let headerGuide = NSLayoutGuide()
 
     init(playback: PlaybackController, store: QueueStore) {
         self.playback = playback
@@ -111,6 +199,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         panel.mouseEventTap = { [weak glass] event in glass?.handleForwarded(event: event) }
         panel.spaceHandler = { [weak playback] in playback?.togglePlayPause() }
         panel.scrollTap = { [weak self] event in self?.trackFlick(event) }
+        panel.doubleClickTap = { [weak self] event in self?.handleDoubleClick(event) ?? false }
         buildContent()
         installReader()
         placeInitialFrame()
@@ -190,17 +279,23 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             switch status {
             case .loading, .playing:
                 cancelFailureHide()
+                cancelCollapse()
+                setPaneSize(.expanded)
                 show(reason: .playback)
             case .idle:
                 cancelFailureHide()
-                // The pane stays up after an item finishes; the user hides it.
+                // The pane stays up after an item finishes; the user hides it. It folds to its header strip.
+                scheduleCollapse()
             case .failed:
+                // The error is shown in the open pane's status line.
+                cancelCollapse()
+                setPaneSize(.expanded)
                 // Keep the bar up long enough to read the error (refreshStatus shows the failure message),
                 // even when playback was hotkey-triggered with no window open.
                 show(reason: .playback)
                 scheduleFailureHide()
             case .paused:
-                break
+                cancelCollapse()
             }
             refreshAll()
         case .textChanged:
@@ -235,6 +330,140 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private func cancelFailureHide() {
         failureHideTask?.cancel()
         failureHideTask = nil
+    }
+
+    // MARK: Collapse to the header strip
+
+    /// A double-click on the header strip (or anywhere on the collapsed pane) folds the pane up to its grip bar or
+    /// opens it again. The model pop-up in the strip keeps its own clicks.
+    private func handleDoubleClick(_ event: NSEvent) -> Bool {
+        if paneSize == .expanded {
+            guard headerGuide.frame.contains(chrome.convert(event.locationInWindow, from: nil)) else { return false }
+        }
+        // The grip and the glass toggle; on the open pane the header's controls keep their own clicks.
+        if paneSize == .expanded, glass.hitKind(for: event) == .control { return false }
+        cancelCollapse()
+        setPaneSize(paneSize.toggled)
+        return true
+    }
+
+    private func scheduleCollapse() {
+        cancelCollapse()
+        guard paneSize == .expanded, let delay = PaneCollapse.saved.delay else { return }
+        collapseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.collapseTask = nil
+            guard self.playback.status == .idle else { return }
+            // Not out from under the pointer: wait for another full delay instead.
+            if self.panel.isVisible, self.panel.frame.contains(NSEvent.mouseLocation) {
+                self.scheduleCollapse()
+                return
+            }
+            self.setPaneSize(.collapsed)
+        }
+    }
+
+    private func cancelCollapse() {
+        collapseTask?.cancel()
+        collapseTask = nil
+    }
+
+    private var currentSize: NSSize {
+        switch paneSize {
+        case .expanded: return Self.panelSize
+        case .collapsed: return Self.collapsedSize
+        }
+    }
+
+    /// Resizes around the grip and the top edge, so the header strip stays where it is, or into the corner (or onto the
+    /// edge) the pane sits against. A hidden pane changes at once.
+    private func setPaneSize(_ newSize: PaneSize) {
+        guard newSize != paneSize else { return }
+        paneSize = newSize
+        let animation: ResizeAnimation = panel.isVisible && GlassMotion.current == .animated
+            ? .animated(Self.collapseAnimationDuration, .easeInEaseOut) : .immediate
+        let size = currentSize
+        let anchored = anchoredFrame(panel.frame, resizedTo: size)
+        let target = NSRect(origin: clampedOrigin(anchored.origin, size: size), size: size)
+        switch paneSize {
+        case .collapsed:
+            // Text and controls go first; the glass stops drawing once the pill has settled.
+            applyLayout(for: .collapsed)
+            resize(to: target, animation: animation) { [weak self] in self?.glass.activity = .still }
+        case .expanded:
+            glass.activity = .live
+            resize(to: target, animation: animation) { [weak self] in self?.applyLayout(for: .expanded) }
+        }
+    }
+
+    /// `frame` resized to `size`, kept against the screen edges it touches (a corner keeps both), else kept on its grip
+    /// and top edge.
+    private func anchoredFrame(_ frame: NSRect, resizedTo size: NSSize) -> NSRect {
+        let area = (panel.screen ?? NSScreen.main)?.visibleFrame ?? frame
+        let horizontal: HorizontalAnchor
+        if frame.minX - area.minX <= Self.edgeSnapDistance {
+            horizontal = .left
+        } else if area.maxX - frame.maxX <= Self.edgeSnapDistance {
+            horizontal = .right
+        } else {
+            horizontal = .center
+        }
+        let vertical: VerticalSide = frame.minY - area.minY <= Self.edgeSnapDistance ? .bottom : .top
+        let x: CGFloat
+        switch horizontal {
+        case .left: x = frame.minX
+        case .center: x = frame.midX - size.width / 2
+        case .right: x = frame.maxX - size.width
+        }
+        let y: CGFloat
+        switch vertical {
+        case .top: y = frame.maxY - size.height
+        case .bottom: y = frame.minY
+        }
+        return NSRect(origin: NSPoint(x: x, y: y), size: size)
+    }
+
+    private func applyLayout(for size: PaneSize) {
+        let effect = panel.contentView as? NSVisualEffectView
+        switch size {
+        case .expanded:
+            effect?.layer?.cornerRadius = GlassMetrics.cornerRadius
+            effect?.maskImage = Self.expandedMask
+            glass.setGripTopInset(Self.outerInset)
+        case .collapsed:
+            effect?.layer?.cornerRadius = Self.collapsedCornerRadius
+            effect?.maskImage = Self.collapsedMask
+            // The grip's hit area is taller than the pill, so it is centred on it rather than inset from the top.
+            glass.setGripTopInset((Self.collapsedSize.height - GlassMetrics.gripHitHeight) / 2)
+        }
+        chrome.isHidden = size == .collapsed
+        panel.invalidateShadow()
+    }
+
+    private func resize(to target: NSRect, animation: ResizeAnimation, completion: @escaping @MainActor () -> Void = {}) {
+        frameSource = .program
+        resizeGeneration += 1
+        let generation = resizeGeneration
+        let finish: @MainActor () -> Void = { [weak self] in
+            guard let self, generation == self.resizeGeneration else { return }
+            self.frameSource = .user
+            self.saveOrigin()
+            completion()
+        }
+        switch animation {
+        case .immediate:
+            panel.setFrame(target, display: true)
+            finish()
+        case .animated(let duration, let timing):
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = duration
+                context.timingFunction = CAMediaTimingFunction(name: timing)
+                panel.animator().setFrame(target, display: true)
+            }, completionHandler: {
+                MainActor.assumeIsolated { finish() }
+            })
+        }
     }
 
     // MARK: Refresh
@@ -420,10 +649,8 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = GlassMetrics.cornerRadius
         effect.layer?.cornerCurve = .continuous
         effect.layer?.masksToBounds = true
-        effect.maskImage = Self.roundedMask(radius: GlassMetrics.cornerRadius)
         effect.appearance = NSAppearance(named: .vibrantDark)
         panel.contentView = effect
 
@@ -505,35 +732,48 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         tagRow.translatesAutoresizingMaskIntoConstraints = false
         controls.translatesAutoresizingMaskIntoConstraints = false
         glass.install(in: effect, textBand: scroll, gripTopInset: Self.outerInset)
-        effect.addSubview(scroll)
-        effect.addSubview(tagRow)
-        effect.addSubview(controls)
+        // Fixed at the open size and kept on the grip, so the collapsing pane clips it rather than squeezing it.
+        chrome.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(chrome)
+        chrome.addSubview(scroll)
+        chrome.addSubview(tagRow)
+        chrome.addSubview(controls)
         modelPopUp.translatesAutoresizingMaskIntoConstraints = false
-        effect.addSubview(modelPopUp)
+        chrome.addSubview(modelPopUp)
         let content = NSLayoutGuide()
-        effect.addLayoutGuide(content)
+        chrome.addLayoutGuide(content)
+        chrome.addLayoutGuide(headerGuide)
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: Self.outerInset),
-            content.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -Self.outerInset),
-            content.topAnchor.constraint(equalTo: effect.topAnchor, constant: Self.outerInset),
-            content.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -Self.outerInset),
+            chrome.widthAnchor.constraint(equalToConstant: Self.panelSize.width),
+            chrome.heightAnchor.constraint(equalToConstant: Self.panelSize.height),
+            chrome.topAnchor.constraint(equalTo: effect.topAnchor),
+            chrome.centerXAnchor.constraint(equalTo: effect.centerXAnchor),
+            content.leadingAnchor.constraint(equalTo: chrome.leadingAnchor, constant: Self.outerInset),
+            content.trailingAnchor.constraint(equalTo: chrome.trailingAnchor, constant: -Self.outerInset),
+            content.topAnchor.constraint(equalTo: chrome.topAnchor, constant: Self.outerInset),
+            content.bottomAnchor.constraint(equalTo: chrome.bottomAnchor, constant: -Self.outerInset),
+            headerGuide.leadingAnchor.constraint(equalTo: chrome.leadingAnchor),
+            headerGuide.trailingAnchor.constraint(equalTo: chrome.trailingAnchor),
+            headerGuide.topAnchor.constraint(equalTo: chrome.topAnchor),
+            headerGuide.bottomAnchor.constraint(equalTo: scroll.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.headerHeight + Self.rowSpacing),
             scroll.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -Self.rowSpacing),
             // Header sits in the strip above the text box, left of the drag grip.
             tagRow.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            tagRow.trailingAnchor.constraint(lessThanOrEqualTo: effect.centerXAnchor, constant: -GlassMetrics.gripHitWidth / 2 - 8),
+            tagRow.trailingAnchor.constraint(lessThanOrEqualTo: chrome.centerXAnchor, constant: -GlassMetrics.gripHitWidth / 2 - 8),
             tagRow.centerYAnchor.constraint(equalTo: content.topAnchor, constant: Self.headerHeight / 2),
             // The model selector sits above the text, right of the grip.
             modelPopUp.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            modelPopUp.leadingAnchor.constraint(greaterThanOrEqualTo: effect.centerXAnchor, constant: GlassMetrics.gripHitWidth / 2 + 8),
+            modelPopUp.leadingAnchor.constraint(greaterThanOrEqualTo: chrome.centerXAnchor, constant: GlassMetrics.gripHitWidth / 2 + 8),
             modelPopUp.centerYAnchor.constraint(equalTo: tagRow.centerYAnchor),
             controls.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             controls.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             controls.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             controls.heightAnchor.constraint(equalToConstant: Self.barHeight),
         ])
+        applyLayout(for: .expanded)
     }
 
     /// Hooks the reading pane into the glass: per-frame text and geometry, and click-to-seek.
@@ -638,28 +878,23 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         case .top: y = area.maxY - Self.cornerMargin - frame.height
         case .bottom: y = area.minY + Self.cornerMargin
         }
-        let target = clampedOrigin(NSPoint(x: x, y: y))
+        let target = clampedOrigin(NSPoint(x: x, y: y), size: frame.size)
         flickLog.debug("flick move from=\(NSStringFromPoint(frame.origin)) to=\(NSStringFromPoint(target))")
         guard target != frame.origin else { return }
-        frameSource = .program
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = Self.flickAnimationDuration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrame(NSRect(origin: target, size: frame.size), display: true)
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.frameSource = .user
-                UserDefaults.standard.set(NSStringFromPoint(self.panel.frame.origin), forKey: Self.originDefaultsKey)
-            }
-        })
+        resize(to: NSRect(origin: target, size: frame.size), animation: .animated(Self.flickAnimationDuration, .easeOut))
     }
 
     // MARK: Frame persistence
 
     func windowDidMove(_ notification: Notification) {
         guard frameSource == .user else { return }
-        UserDefaults.standard.set(NSStringFromPoint(panel.frame.origin), forKey: Self.originDefaultsKey)
+        saveOrigin()
+    }
+
+    /// Saved as the open pane's origin (anchored as it would open), since the pane opens expanded at launch.
+    private func saveOrigin() {
+        let origin = anchoredFrame(panel.frame, resizedTo: Self.panelSize).origin
+        UserDefaults.standard.set(NSStringFromPoint(origin), forKey: Self.originDefaultsKey)
     }
 
     private func setOrigin(_ origin: NSPoint) {
@@ -670,14 +905,14 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
 
     private func placeInitialFrame() {
         if let saved = UserDefaults.standard.string(forKey: Self.originDefaultsKey) {
-            setOrigin(clampedOrigin(NSPointFromString(saved)))
+            setOrigin(clampedOrigin(NSPointFromString(saved), size: Self.panelSize))
         } else {
             setOrigin(defaultOrigin())
         }
     }
 
     private func reclampFrame() {
-        setOrigin(clampedOrigin(panel.frame.origin))
+        setOrigin(clampedOrigin(panel.frame.origin, size: currentSize))
     }
 
     private func defaultOrigin() -> NSPoint {
@@ -689,10 +924,11 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     }
 
     /// Keeps the frame on a visible screen; falls back to the default position if no screen shows it.
-    private func clampedOrigin(_ origin: NSPoint) -> NSPoint {
-        let frame = NSRect(origin: origin, size: Self.panelSize)
+    private func clampedOrigin(_ origin: NSPoint, size: NSSize) -> NSPoint {
+        let frame = NSRect(origin: origin, size: size)
         guard let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) else {
-            return defaultOrigin()
+            let open = defaultOrigin()
+            return NSPoint(x: open.x + (Self.panelSize.width - size.width) / 2, y: open.y + Self.panelSize.height - size.height)
         }
         let area = screen.visibleFrame
         let x = min(max(origin.x, area.minX), max(area.minX, area.maxX - frame.width))

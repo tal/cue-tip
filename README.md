@@ -60,9 +60,11 @@ The floating bar shows the spoken text over the glass. The spoken line stays on 
 | Drag on the glass | Wipes the condensation |
 | Trackpad flick | Sends the pane to the screen corner in that direction: sideways anywhere, up/down outside the reading text |
 | Scroll | Reads ahead or back; auto-follow resumes after about 3 seconds |
+| Double-click the top bar | Collapses the pane to a small pill holding just the grip bar, or opens it again. On a collapsed pane, a double-click anywhere opens it |
 
 - Clicking the pane makes it take the keyboard (so Space works) without activating cue-tip. Other plain keys are ignored while it has the keyboard; click your own window to type there again.
 - After an item finishes or is stopped its text stays in the pane until the next item starts.
+- After an item finishes or is stopped, the pane collapses to the grip pill after 15 seconds by default. It shrinks around the grip and keeps its top edge, unless it sits against a screen edge or in a corner: then it folds into that edge or corner. Change this in **Settings → Playback → Collapse Reading Pane** (5 seconds to 5 minutes, or never). It waits while the pointer is over the pane, and opens again when the next item starts.
 
 ## API keys
 
