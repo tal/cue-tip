@@ -342,15 +342,14 @@ final class ReadingPaneDriver {
         let changed = range.filter { state(of: $0, current: previous) != state(of: $0, current: next) }
         let mode: StyleAnimation = changed.count > Self.maxFadingWords ? .snap : animation
 
-        guard let storage = textView.textStorage else { return }
-        storage.beginEditing()
+        var edits: [StorageEdit] = []
         for i in changed {
             let target = style.look(for: state(of: i, current: next))
             switch mode {
             case .snap:
                 fades[i] = nil
                 removeTemporaryColor(layout.words[i].styleRange)
-                storage.addAttributes(target.attributes, range: layout.words[i].styleRange)
+                edits.append((target.attributes, layout.words[i].styleRange))
             case .fade:
                 let from = displayedLook(of: i, at: now, fallback: state(of: i, current: previous))
                 fades[i] = Fade(from: from, to: target, start: now, shadowStep: 0)
@@ -358,7 +357,7 @@ final class ReadingPaneDriver {
                 setTemporaryColor(from, layout.words[i].styleRange)
             }
         }
-        storage.endEditing()
+        apply(edits)
     }
 
     private func displayedLook(of index: Int, at now: CFTimeInterval, fallback: ReadingWordState) -> ReadingWordLook {
@@ -367,12 +366,8 @@ final class ReadingPaneDriver {
     }
 
     private func advanceFades(at now: CFTimeInterval) {
-        guard !fades.isEmpty, let storage = textView.textStorage else { return }
-        var editing = false
-        func edit(_ attributes: [NSAttributedString.Key: Any], _ range: NSRange) {
-            if !editing { storage.beginEditing(); editing = true }
-            storage.addAttributes(attributes, range: range)
-        }
+        guard !fades.isEmpty else { return }
+        var edits: [StorageEdit] = []
         for (index, fade) in fades {
             guard layout.words.indices.contains(index) else {
                 fades[index] = nil
@@ -383,7 +378,7 @@ final class ReadingPaneDriver {
             if t >= 1 {
                 fades[index] = nil
                 removeTemporaryColor(range)
-                edit(fade.to.attributes, range)
+                edits.append((fade.to.attributes, range))
                 continue
             }
             let look = ReadingWordLook.mix(fade.from, fade.to, t)
@@ -392,23 +387,34 @@ final class ReadingPaneDriver {
             if step > fade.shadowStep {
                 fades[index]?.shadowStep = step
                 let shadowLook = ReadingWordLook.mix(fade.from, fade.to, Double(step) / Double(Self.shadowSteps))
-                if let shadow = shadowLook.attributes[.shadow] { edit([.shadow: shadow], range) }
+                if let shadow = shadowLook.attributes[.shadow] { edits.append(([.shadow: shadow], range)) }
             }
         }
-        if editing { storage.endEditing() }
+        apply(edits)
     }
 
     /// Ends every fade at its target look (used when no glass frames are running).
     private func finishFades() {
-        guard !fades.isEmpty, let storage = textView.textStorage else { return }
-        storage.beginEditing()
+        guard !fades.isEmpty else { return }
+        var edits: [StorageEdit] = []
         for (index, fade) in fades where layout.words.indices.contains(index) {
             let range = layout.words[index].styleRange
             removeTemporaryColor(range)
-            storage.addAttributes(fade.to.attributes, range: range)
+            edits.append((fade.to.attributes, range))
         }
-        storage.endEditing()
+        apply(edits)
         fades = [:]
+    }
+
+    private typealias StorageEdit = (attributes: [NSAttributedString.Key: Any], range: NSRange)
+
+    /// Applies style changes as one batch. Temporary colours must be set or removed outside this: that can make the
+    /// layout manager generate glyphs, which throws while the text storage is between beginEditing and endEditing.
+    private func apply(_ edits: [StorageEdit]) {
+        guard !edits.isEmpty, let storage = textView.textStorage else { return }
+        storage.beginEditing()
+        for edit in edits { storage.addAttributes(edit.attributes, range: edit.range) }
+        storage.endEditing()
     }
 
     private func setTemporaryColor(_ look: ReadingWordLook, _ range: NSRange) {
