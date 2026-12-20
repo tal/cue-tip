@@ -1,8 +1,29 @@
 import Foundation
 
-enum ItemSource: String, Sendable, Codable { case claudeCode, selection, clipboard, paste }
-/// Which Claude Code hook sent a `.claudeCode` item (the socket message's `hook`).
-enum ClaudeHook: String, Sendable, Codable { case stop, permission, question }
+enum ItemSource: String, Sendable, Codable { case claudeCode, codex, selection, clipboard, paste }
+/// Where an item came from: a coding agent's hooks (over the socket), or the user's own text.
+enum SourceOrigin: Sendable { case agent, user }
+
+extension ItemSource {
+    var origin: SourceOrigin {
+        switch self {
+        case .claudeCode, .codex: return .agent
+        case .selection, .clipboard, .paste: return .user
+        }
+    }
+
+    /// The `source` values the socket accepts.
+    init?(socketName: String) {
+        switch socketName {
+        case "claude-code": self = .claudeCode
+        case "codex": self = .codex
+        default: return nil
+        }
+    }
+}
+
+/// Which kind of hook sent an agent's item (the socket message's `hook`).
+enum AgentHook: String, Sendable, Codable { case stop, permission, question }
 enum RewriteMode: String, CaseIterable, Sendable, Codable, CodingKeyRepresentable { case full, summary }
 enum RewriteState: String, Sendable, Equatable, Codable { case pending, ready, failed }
 enum PlayState: String, Sendable, Equatable, Codable { case unplayed, playing, paused, played }
@@ -33,8 +54,8 @@ struct RewriteResult: Sendable, Equatable, Codable {
 struct QueueItem: Identifiable, Sendable, Equatable, Codable {
     let id: UUID
     let source: ItemSource
-    /// Set only for `.claudeCode` items.
-    let hook: ClaudeHook?
+    /// Set only for items from an agent (`source.origin == .agent`).
+    let hook: AgentHook?
     let sessionID: String?
     let projectName: String?
     /// The full working directory the hook reported (`cwd`), or nil for selection, clipboard and paste.

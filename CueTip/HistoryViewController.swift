@@ -124,7 +124,7 @@ final class HistoryViewController: NSSplitViewController, NSTableViewDataSource,
     private let pasteBox = NSTextView()
     private let rewriteCheckbox = NSButton(checkboxWithTitle: "Make speakable with Claude", target: nil, action: nil)
     private let countLabel = NSTextField(labelWithString: "")
-    private let emptyLabel = NSTextField(wrappingLabelWithString: "Nothing here yet.\nFinished Claude Code turns, selections and pasted text appear here.")
+    private let emptyLabel = NSTextField(wrappingLabelWithString: "Nothing here yet.\nFinished Claude Code and Codex turns, selections and pasted text appear here.")
 
     // Settings page
     private let settings: SettingsViewController
@@ -507,6 +507,7 @@ final class HistoryViewController: NSSplitViewController, NSTableViewDataSource,
     private func sourceTitle(_ item: QueueItem) -> String {
         switch item.source {
         case .claudeCode: return item.projectName ?? "Claude Code"
+        case .codex: return item.projectName ?? "Codex"
         case .selection: return "Selection"
         case .clipboard: return "Clipboard"
         case .paste: return "Pasted text"

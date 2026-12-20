@@ -61,7 +61,7 @@ final class AppCoordinator {
         storeToken = store.addObserver { [weak self] change in
             guard let self, case .inserted(let id) = change, let item = self.store.item(id) else { return }
             switch item.source {
-            case .claudeCode, .paste: self.enqueueSound?.stop(); self.enqueueSound?.play()
+            case .claudeCode, .codex, .paste: self.enqueueSound?.stop(); self.enqueueSound?.play()
             case .selection, .clipboard: break
             }
         }

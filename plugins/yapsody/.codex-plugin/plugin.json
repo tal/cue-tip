@@ -1,0 +1,14 @@
+{
+  "name": "yapsody",
+  "description": "Sends each finished Codex turn, approval request and question to the cue-tip menu bar app so it can be read aloud.",
+  "author": {
+    "name": "Tal Atlas"
+  },
+  "hooks": "./hooks/codex.json",
+  "interface": {
+    "displayName": "yapsody",
+    "shortDescription": "Hear Codex replies in cue-tip.",
+    "developerName": "Tal Atlas",
+    "category": "Productivity"
+  }
+}

@@ -1,6 +1,6 @@
 # cue-tip
 
-A macOS menu bar app that reads Claude Code replies, selections and clipboard text aloud. Requires macOS 14 or later and Xcode 15 or later.
+A macOS menu bar app that reads Claude Code and Codex replies, selections and clipboard text aloud. Requires macOS 14 or later and Xcode 15 or later.
 
 ## Build and run
 
@@ -90,7 +90,7 @@ Each queued response gets a card of the reading pane's rainy glass that slides i
 
 ## History
 
-**Open cue-tip…** in the menu bar menu opens the History window. Its sidebar has **History** at the top (with the unread count) and **Settings** at the bottom. History lists everything cue-tip has received (Claude turns, selections, clipboard and pasted text) in one flat list, newest first, on the right.
+**Open cue-tip…** in the menu bar menu opens the History window. Its sidebar has **History** at the top (with the unread count) and **Settings** at the bottom. History lists everything cue-tip has received (Claude and Codex turns, selections, clipboard and pasted text) in one flat list, newest first, on the right.
 
 - History is saved to `~/Library/Application Support/by.tal.cue-tip/history.json` and kept across launches until you remove items. If the file can't be read, cue-tip moves it aside as `history.unreadable-<time>.json` and starts empty.
 - Anything you have started counts as read, whether you finished it or paused partway. Read rows are dimmed. Unread rows have an accent dot; paused rows a small pause glyph.
@@ -189,6 +189,15 @@ The plugin ships inside the app (`Contents/Resources/plugins`) and has no versio
 - No setup: on first launch the app registers the plugin itself with the `claude` CLI (`plugin marketplace add` on the link path, then `plugin install yapsody@tal-local`). It does this once per user, so uninstalling the plugin in Claude Code sticks. To redo it: `defaults delete by.tal.cue-tip yapsodyRegistration` and relaunch.
 - Try the source checkout for one session: `claude --plugin-dir /path/to/cue-tip/plugins/yapsody`
 - Validate: `claude plugin validate /path/to/cue-tip/plugins/yapsody`
+
+## Codex plugin (`yapsody`)
+
+The same plugin works in Codex: finished turns (`Stop`), approval requests (`PermissionRequest`) and questions (`PreToolUse` on `request_user_input`). The cards use the same raindrop colours as Claude Code's. The hooks only report; they never answer an approval.
+
+- On launch the app registers the plugin with the `codex` CLI (`plugin marketplace add`, then `plugin add yapsody@tal-local`). It does this once per user, so uninstalling it in Codex sticks. If the app moves, it updates the marketplace's path. To redo the registration: `defaults delete by.tal.cue-tip yapsodyCodexRegistration` and relaunch.
+- **One manual step:** Codex skips new hooks until you trust them. Start a new Codex session, run `/hooks` and trust the three yapsody hooks.
+- Codex runs a cached copy of `hooks/codex.json`, but its commands call `forward.sh` through the app's link, so script changes arrive with the app and need no new review. After changing `codex.json` itself, run `codex plugin add yapsody@tal-local` and trust the hooks again.
+- By hand, if the app didn't find `codex`: `codex plugin marketplace add ~/Library/Application\ Support/CueTip/plugins && codex plugin add yapsody@tal-local`
 
 ## Why the sandbox is off
 

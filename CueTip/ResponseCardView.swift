@@ -3,16 +3,18 @@ import AppKit
 /// Whether a card is a fresh response or one the user switched away from partway.
 enum CardGlyphState: Equatable { case fresh, pausedPartway }
 
-/// What kind of notification a card is: which Claude Code hook sent it, or which other source. Colours the raindrop.
+/// What kind of notification a card is: which Claude Code or Codex hook sent it, or which other source. Colours the raindrop.
 enum CardKind: String, CaseIterable, Hashable, Sendable {
-    case claudeResponse, claudePermission, claudeQuestion, selection, clipboard, paste
+    // The raw values name the saved raindrop colours (`glass.dropColor.*`), so they keep their original spelling.
+    case agentResponse = "claudeResponse", agentPermission = "claudePermission", agentQuestion = "claudeQuestion"
+    case selection, clipboard, paste
 
     /// Settings label.
     var title: String {
         switch self {
-        case .claudeResponse: return "Claude Response"
-        case .claudePermission: return "Permission Request"
-        case .claudeQuestion: return "Claude Question"
+        case .agentResponse: return "Response"
+        case .agentPermission: return "Permission Request"
+        case .agentQuestion: return "Question"
         case .selection: return "Selection"
         case .clipboard: return "Clipboard"
         case .paste: return "Paste"
@@ -22,34 +24,34 @@ enum CardKind: String, CaseIterable, Hashable, Sendable {
     /// Settings detail: what sends this kind.
     var origin: String {
         switch self {
-        case .claudeResponse: return "Claude Code Stop hook"
-        case .claudePermission: return "Claude Code permission prompt"
-        case .claudeQuestion: return "Claude Code AskUserQuestion"
+        case .agentResponse: return "A finished Claude Code or Codex turn"
+        case .agentPermission: return "Claude Code or Codex asking for approval"
+        case .agentQuestion: return "Claude Code or Codex asking you something"
         case .selection: return "Read Selection hotkey"
         case .clipboard: return "Read Clipboard hotkey"
         case .paste: return "Pasted into the queue"
         }
     }
 
-    /// Out of the box: distinct highlight presets, amber for a Claude response as in the mockup.
+    /// Out of the box: distinct highlight presets, amber for a response as in the mockup.
     var defaultColor: HighlightColor {
         switch self {
-        case .claudeResponse: return .preset(.amber)
-        case .claudePermission: return .preset(.coral)
-        case .claudeQuestion: return .preset(.pink)
+        case .agentResponse: return .preset(.amber)
+        case .agentPermission: return .preset(.coral)
+        case .agentQuestion: return .preset(.pink)
         case .selection: return .preset(.blue)
         case .clipboard: return .preset(.mint)
         case .paste: return .preset(.violet)
         }
     }
 
-    init(source: ItemSource, hook: ClaudeHook?) {
+    init(source: ItemSource, hook: AgentHook?) {
         switch source {
-        case .claudeCode:
+        case .claudeCode, .codex:
             switch hook ?? .stop {
-            case .stop: self = .claudeResponse
-            case .permission: self = .claudePermission
-            case .question: self = .claudeQuestion
+            case .stop: self = .agentResponse
+            case .permission: self = .agentPermission
+            case .question: self = .agentQuestion
             }
         case .selection: self = .selection
         case .clipboard: self = .clipboard

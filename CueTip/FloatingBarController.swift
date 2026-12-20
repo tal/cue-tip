@@ -561,6 +561,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private static func label(for source: ItemSource) -> String {
         switch source {
         case .claudeCode: return "Claude Code"
+        case .codex: return "Codex"
         case .selection: return "Selection"
         case .clipboard: return "Clipboard"
         case .paste: return "Pasted text"

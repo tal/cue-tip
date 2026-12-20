@@ -330,8 +330,8 @@ private final class SocketListener: @unchecked Sendable {
             return .rejected(reason: "invalid json")
         }
         guard message.version == 1 else { return .rejected(reason: "unsupported version") }
-        guard message.source == "claude-code" else { return .rejected(reason: "unsupported source") }
-        guard message.hook.map({ ClaudeHook(rawValue: $0) != nil }) ?? true else {
+        guard ItemSource(socketName: message.source) != nil else { return .rejected(reason: "unsupported source") }
+        guard message.hook.map({ AgentHook(rawValue: $0) != nil }) ?? true else {
             return .rejected(reason: "unsupported hook")
         }
         guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -365,8 +365,9 @@ private final class SocketListener: @unchecked Sendable {
 
 extension QueueStore: SocketServerDelegate {
     func socketServer(_ server: SocketServer, didReceive message: InboundMessage) -> SocketReply {
-        enqueue(source: .claudeCode,
-                hook: message.hook.flatMap(ClaudeHook.init(rawValue:)) ?? .stop,
+        guard let source = ItemSource(socketName: message.source) else { return .rejected(reason: "unsupported source") }
+        enqueue(source: source,
+                hook: message.hook.flatMap(AgentHook.init(rawValue:)) ?? .stop,
                 text: message.text,
                 sessionID: message.sessionID,
                 projectDir: message.projectDir,
