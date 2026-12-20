@@ -216,7 +216,7 @@ private struct NotificationSettingsView: View {
         Form {
             Section {
                 ForEach(CardKind.allCases, id: \.self) { kind in
-                    ColorChoiceRow(title: kind.title, subtitle: kind.origin, current: glass.settings.dropColors[kind]) {
+                    ColorChoiceRow(title: kind.title, symbol: "drop.fill", subtitle: kind.origin, current: glass.settings.dropColors[kind]) {
                         glass.update(dropColor: $0, for: kind)
                     }
                 }
