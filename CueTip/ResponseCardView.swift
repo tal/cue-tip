@@ -135,6 +135,11 @@ final class ResponseCardView: NSView {
     private let abbrLabel = NSTextField(labelWithString: "")
     private let dismissButton = CardDismissButton()
     private var expanded = false
+    /// Where the × sits on a tucked card, and where the panel's slide currently puts it (card coordinates).
+    static let dismissInset: CGFloat = 7
+    private var dismissX = dismissInset
+    /// The ×'s x once the card is fully out; the header row ends before it.
+    private var expandedDismissX = dismissInset
 
     override var isFlipped: Bool { true }
 
@@ -215,8 +220,8 @@ final class ResponseCardView: NSView {
         body.cell?.truncatesLastVisibleLine = true
         body.isHidden = true
 
-        // Top left, over the bands, like a macOS notification's close button. Shown on tucked cards too, inside the
-        // peek, and hovering it doesn't expand the card, so it can be clicked without the card sliding out from under it.
+        // Top left of the peek, over the bands, like a macOS notification's close button. The panel keeps it at one
+        // spot on screen while the card slides out (see `setDismissX`), so it never moves out from under the pointer.
         dismissButton.onDismiss = { [weak self] dismissal in self?.onDismiss?(dismissal) }
         addSubview(dismissButton)
 
@@ -309,6 +314,20 @@ final class ResponseCardView: NSView {
         glass?.hover = expanded ? .inside : .outside
     }
 
+    /// Moves the × to `x` in card coordinates. The panel calls this on every frame of a slide with the x that keeps
+    /// the × still on screen, so it is set directly rather than waiting for the next layout pass.
+    func setDismissX(_ x: CGFloat, expandedX: CGFloat) {
+        let headerChanged = expandedX != expandedDismissX
+        dismissX = x
+        expandedDismissX = expandedX
+        dismissButton.frame = Self.dismissFrame(x: x)
+        if headerChanged { needsLayout = true }
+    }
+
+    private static func dismissFrame(x: CGFloat) -> NSRect {
+        NSRect(x: x, y: dismissInset, width: CardDismissButton.size, height: CardDismissButton.size)
+    }
+
     // MARK: Layout
 
     override func layout() {
@@ -327,18 +346,21 @@ final class ResponseCardView: NSView {
         glyphLayer.frame = CGRect(x: (Self.iconSize - 15) / 2, y: (Self.iconSize - 15) / 2, width: 15, height: 15)
         CATransaction.commit()
 
-        dismissButton.frame = NSRect(x: 7, y: 7, width: CardDismissButton.size, height: CardDismissButton.size)
+        dismissButton.frame = Self.dismissFrame(x: dismissX)
 
         abbrLabel.frame = NSRect(x: Self.padLeft - 10, y: Self.padTop + Self.iconSize + Self.leadGap - 1,
                                  width: Self.iconSize + 20, height: Self.abbrLineHeight + 2)
 
         let bodyX = Self.padLeft + Self.iconSize + Self.columnGap
         let bodyWidth = max(40, b.width - bodyX - Self.padRight)
-        let rightWidth = min(bodyWidth * 0.55, ceil(headerRight.intrinsicContentSize.width) + 2)
-        headerRight.frame = NSRect(x: bodyX + bodyWidth - rightWidth, y: Self.padTop - 1,
+        // The header row shares the top edge with the pinned ×, so it stops short of it when the × is over the text.
+        let headerEnd = expandedDismissX > bodyX ? min(bodyX + bodyWidth, expandedDismissX - 8) : bodyX + bodyWidth
+        let headerWidth = max(40, headerEnd - bodyX)
+        let rightWidth = min(headerWidth * 0.55, ceil(headerRight.intrinsicContentSize.width) + 2)
+        headerRight.frame = NSRect(x: bodyX + headerWidth - rightWidth, y: Self.padTop - 1,
                                    width: rightWidth, height: Self.headerLineHeight + 2)
         headerLeft.frame = NSRect(x: bodyX - 2, y: Self.padTop - 1,
-                                  width: max(0, bodyWidth - rightWidth - 8 + 2), height: Self.headerLineHeight + 2)
+                                  width: max(0, headerWidth - rightWidth - 8 + 2), height: Self.headerLineHeight + 2)
         body.preferredMaxLayoutWidth = bodyWidth
         body.frame = NSRect(x: bodyX - 2, y: Self.bodyTop,
                             width: bodyWidth + 4, height: Self.bodyHeight)
@@ -372,7 +394,7 @@ final class ResponseCardView: NSView {
     /// never expands a tucked card (point in this view's coordinates). Sized from the × and stopping short of the
     /// project icon, so resting on the icon still expands the card.
     func dismissZoneContains(_ point: NSPoint) -> Bool {
-        let button = dismissButton.frame
+        let button = Self.dismissFrame(x: Self.dismissInset)
         let margin = min(6, Self.padLeft - button.maxX - 1)
         return NSRect(x: 0, y: 0, width: button.maxX + margin, height: button.maxY + margin).contains(point)
     }

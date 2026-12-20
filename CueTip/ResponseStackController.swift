@@ -615,7 +615,9 @@ final class ResponseStackController {
         for id in order {
             guard let card = cards[id] else { continue }
             let expanded = id == expandedID
-            card.panel.setPresentation(expanded: expanded, width: geometry.cardWidth)
+            card.panel.setPresentation(expanded: expanded, width: geometry.cardWidth,
+                                       dismissScreenX: geometry.area.maxX - geometry.peekWidth + ResponseCardView.dismissInset,
+                                       peekWidth: geometry.peekWidth)
             let target = frame(for: card.panel, position: expanded ? .expanded : .tucked, cardTop: top, geometry: geometry)
             top -= ResponseCardView.cardHeight + Self.gap
             let alpha: CGFloat = 1

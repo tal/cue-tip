@@ -52,6 +52,17 @@ final class ResponseCardPanel: NSPanel {
         root.addSubview(cardView)
         contentView = root
         setCardWidth(cardWidth)
+        // The window animator doesn't step through setFrame, but it posts a move or resize on every frame of a slide,
+        // so the × is re-pinned from those.
+        frameObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: self, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pinDismissButton() }
+            }
+        }
+    }
+
+    deinit {
+        frameObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     override var canBecomeKey: Bool { keyPolicy == .keyboardFocus }
@@ -74,6 +85,22 @@ final class ResponseCardPanel: NSPanel {
         root.needsLayout = true
     }
 
+    // MARK: Pinned ×
+
+    /// Keeps the × at `dismissScreenX` while the card moves under it. Entering and leaving, when that spot is off
+    /// the card, it rides at the card's left edge instead.
+    private func pinDismissButton() {
+        let inset = ResponseCardView.dismissInset
+        let expandedX = max(inset, cardSize.width - peekWidth + inset)
+        guard let dismissScreenX else {
+            cardView.setDismissX(inset, expandedX: expandedX)
+            return
+        }
+        let cardScreenX = frame.minX + cardView.frame.minX
+        let x = min(max(dismissScreenX - cardScreenX, inset), expandedX)
+        cardView.setDismissX(x, expandedX: expandedX)
+    }
+
     /// Full panel height for the current card.
     var panelHeight: CGFloat { cardSize.height + Self.shadowPadding.top + Self.shadowPadding.bottom }
 
@@ -81,8 +108,16 @@ final class ResponseCardPanel: NSPanel {
         cardView.apply(content)
     }
 
-    func setPresentation(expanded: Bool, width: CGFloat) {
+    /// The screen x the × stays at while the card is tucked, sliding or expanded: the left of the peek.
+    private nonisolated(unsafe) var frameObservers: [NSObjectProtocol] = []
+    private var dismissScreenX: CGFloat?
+    private var peekWidth: CGFloat = 0
+
+    func setPresentation(expanded: Bool, width: CGFloat, dismissScreenX: CGFloat, peekWidth: CGFloat) {
         setCardWidth(width)
+        self.dismissScreenX = dismissScreenX
+        self.peekWidth = peekWidth
+        pinDismissButton()
         cardView.setExpanded(expanded)
         let targetLevel = expanded ? NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1) : .floating
         if level != targetLevel { level = targetLevel }
