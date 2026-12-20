@@ -77,6 +77,12 @@ enum SpeechMarkup {
     /// parentheses, because Inworld would take them as steering and not say them.
     static func render(_ text: String, cues: [SpeechCue], in range: NSRange) -> String {
         let ns = text as NSString
+        // History can contain invalid or out-of-order offsets. Keep tags at the same position
+        // in their original order, and never insert a tag inside a UTF-16 surrogate pair.
+        let cues = cues.filter { cue in
+            guard (0...ns.length).contains(cue.offset) else { return false }
+            return cue.offset == ns.length || !UTF16.isTrailSurrogate(ns.character(at: cue.offset))
+        }.sorted { $0.offset < $1.offset }
         let end = NSMaxRange(range)
         var output = ""
         var position = range.location

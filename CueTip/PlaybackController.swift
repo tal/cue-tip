@@ -508,6 +508,8 @@ final class PlaybackController {
         // this request's audio through the player, and to the requests after it through the engine as well.
         let engine = voice.model.engine
         let speed = engine.speed(for: storedRate)
+        // Align against the clean text. Steering tags only exist in the provider's request.
+        let textRange = NSRange(location: chunk.offset, length: chunk.text.utf16.count)
         player.beginRequest(speed: speed)
         try await engine.stream(request, voice: voice, speed: speed) { [weak self] event in
             guard let self, token == self.generation else { throw CancellationError() }
@@ -516,7 +518,7 @@ final class PlaybackController {
                 try player.append(audio)
                 self.showPlayingIfStarted(player)
             case .words(let words):
-                self.aligner?.align(words, textOffset: chunk.offset, timeOffset: base)
+                self.aligner?.align(words, in: textRange, timeOffset: base)
             }
         }
         guard token == generation else { throw CancellationError() }
@@ -531,6 +533,7 @@ final class PlaybackController {
         guard let heard = aligner?.discardWords(after: audioEnd, textOffset: chunk.offset) else { return chunk }
         let ns = chunk.text as NSString
         var begin = heard - chunk.offset
+        guard (0...ns.length).contains(begin) else { return chunk }
         // Skip the punctuation that closes the last word.
         if begin > 0 {
             while begin < ns.length, !Self.isWhitespace(ns.character(at: begin)) { begin += 1 }

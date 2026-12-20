@@ -1,11 +1,5 @@
 import Foundation
 
-struct WordTiming: Sendable, Equatable {
-    let word: String
-    let start: TimeInterval
-    let end: TimeInterval
-}
-
 enum SpeechEvent: Sendable {
     /// The next slice of this request's audio. All slices of one request have the same format.
     case audio(SpeechAudio)

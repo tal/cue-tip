@@ -44,7 +44,6 @@ private enum Patterns {
     static let tableSeparator = makeRegex("^\\s*\\|?\\s*:?-+:?\\s*(?:\\|\\s*:?-+:?\\s*)*\\|?\\s*$")
     static let indentedCode = makeRegex("^(?: {4}|\\t)")
 
-    static let codeSpan = makeRegex("(`+)(.+?)\\1", [.dotMatchesLineSeparators])
     static let image = makeRegex("!\\[([^\\]]*)\\]\\([^)]*\\)")
     static let link = makeRegex("\\[([^\\]]*)\\](?:\\([^)]*\\)|\\[[^\\]]*\\])")
     static let autolink = makeRegex("<((?:https?|ftp|mailto):[^>\\s]+)>")
@@ -62,18 +61,19 @@ private enum Patterns {
 // MARK: - Inline
 
 private enum Inline {
-    private static let placeholderOpen = "\u{E000}"
-    private static let placeholderClose = "\u{E001}"
+    private static let codeOrMarker = #/(`+)(.+?)\1|\u{E000}/#.dotMatchesNewlines().matchingSemantics(.unicodeScalar)
+    private static let placeholder = #/\u{E000}([0-9]+)\u{E001}/#.matchingSemantics(.unicodeScalar)
 
     static func strip(_ input: String) -> String {
-        // Protect code spans so their contents are not treated as emphasis.
+        // Protect code spans and literal marker characters in the same pass.
         var spans: [String] = []
         var text = input
-        while let match = firstMatch(Patterns.codeSpan, in: text),
-              let whole = Range(match.range, in: text),
-              let content = group(match, 2, in: text) {
-            spans.append(content.trimmingCharacters(in: .whitespaces))
-            text.replaceSubrange(whole, with: "\(placeholderOpen)\(spans.count - 1)\(placeholderClose)")
+        if input.utf8.contains(UInt8(ascii: "`")) {
+            text = input.replacing(codeOrMarker) { match in
+                let content = match.2 ?? match.0
+                spans.append(content.trimmingCharacters(in: .whitespaces))
+                return "\u{E000}\(spans.count - 1)\u{E001}"
+            }
         }
 
         text = replace(Patterns.image, in: text, with: "$1")
@@ -89,8 +89,12 @@ private enum Inline {
         text = replace(Patterns.escape, in: text, with: "$1")
         text = replace(Patterns.horizontalSpace, in: text, with: " ")
 
-        for (index, span) in spans.enumerated() {
-            text = text.replacingOccurrences(of: "\(placeholderOpen)\(index)\(placeholderClose)", with: span)
+        // Restore once. Code can itself contain text that looks like another placeholder.
+        if !spans.isEmpty {
+            text = text.replacing(placeholder) { match in
+                guard let index = Int(match.1), spans.indices.contains(index) else { return String(match.0) }
+                return spans[index]
+            }
         }
         return text.trimmingCharacters(in: .whitespaces)
     }

@@ -1,5 +1,12 @@
 import Foundation
 
+/// A word as reported by a speech engine, in seconds from the start of its request.
+struct WordTiming: Sendable, Equatable {
+    let word: String
+    let start: TimeInterval
+    let end: TimeInterval
+}
+
 /// A spoken word matched onto the text.
 ///
 /// `index` is the token index in the full item text (the same indexing as `WordAligner.wordRanges(in:)`), `range` is in
@@ -47,25 +54,25 @@ struct WordAligner {
         tokens = WordAligner.tokenize(text)
     }
 
-    /// Greedy normalized match starting at the first token at or after `textOffset` (or the running cursor,
-    /// whichever is later). The search window is 6 tokens and widens by 6 for each consecutive unmatched word
+    /// Greedy normalized match within the request's UTF-16 range. A spoken expansion near the end must
+    /// never match a word in the next request. The search window widens by 6 for each consecutive miss
     /// (capped at 64), so expansions the TTS adds ("twenty twenty six" for "2026") or text it skips do not
     /// freeze the highlight.
-    mutating func align(_ words: [WordTiming], textOffset: Int, timeOffset: TimeInterval) {
-        if cursor < tokens.count, tokens[cursor].range.location < textOffset {
-            if let first = tokens.firstIndex(where: { $0.range.location >= textOffset }) {
-                cursor = first
-            } else {
-                cursor = tokens.count
-            }
+    mutating func align(_ words: [WordTiming], in textRange: NSRange, timeOffset: TimeInterval) {
+        let end = NSMaxRange(textRange)
+        while cursor < tokens.count, tokens[cursor].range.location < textRange.location {
+            cursor += 1
             consecutiveMisses = 0
         }
         for word in words {
+            guard cursor < tokens.count, NSMaxRange(tokens[cursor].range) <= end else { break }
             let key = WordAligner.normalize(word.word)
-            guard !key.isEmpty, cursor < tokens.count else { continue }
+            guard !key.isEmpty else { continue }
             let window = min(Self.maxWindow, Self.lookahead + consecutiveMisses * Self.missWidening)
             let limit = min(tokens.count, cursor + window)
-            guard let hit = (cursor..<limit).first(where: { tokens[$0].normalized == key }) else {
+            guard let hit = (cursor..<limit).first(where: {
+                NSMaxRange(tokens[$0].range) <= end && tokens[$0].normalized == key
+            }) else {
                 consecutiveMisses += 1
                 continue
             }
