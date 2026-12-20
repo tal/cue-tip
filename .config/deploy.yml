@@ -1,0 +1,15 @@
+# Release config for the tal:deploy skill (`/deploy <target> <channel>`).
+# Generic keys and defaults: the deploy skill's SKILL.md §2.
+# Target keys: the deploy skill's targets/<target>.md.
+# No secrets here: env var names and key paths only.
+
+# Pushing to `release` runs .github/workflows/release.yml: sign, notarize and
+# publish a GitHub Release. CI makes its own v<version>-build.<n> tag.
+push:
+  remote: origin
+  watch: gh-run
+  workflow: release.yml
+  watch_timeout: 100m # the job may run for 90m, notarization included
+  channels:
+    release:
+      ref: release
