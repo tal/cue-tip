@@ -87,12 +87,15 @@ for (1 .. 8) {
   }
   my $t = $bytes;
   utf8::decode($t);
+  # The hook cwd is wherever the shell has cd-ed to (e.g. a scratchpad), so prefer the
+  # directory Claude Code was launched in.
+  my $launch = $source eq "claude-code" ? ($ENV{CLAUDE_PROJECT_DIR} // "") : "";
   my $msg = {
     version         => 1,
     source          => $source,
     hook            => $hook,
     session_id      => $in->{session_id},
-    project_dir     => $in->{cwd},
+    project_dir     => (length $launch ? $launch : $in->{cwd}),
     transcript_path => $in->{transcript_path},
     text            => $t,
     created_at      => strftime("%Y-%m-%dT%H:%M:%SZ", gmtime),
