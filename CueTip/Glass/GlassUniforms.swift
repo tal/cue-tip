@@ -32,6 +32,15 @@ enum GlassTransparency: UInt32 {
 }
 
 enum GlassMaskReset: UInt32 { case keep = 0, clear = 1 }
+/// What the wipe mask does with the water the line wiper leaves (GLASS_WATER_* in GlassShaderCommon.h).
+enum GlassWater: UInt32 {
+    /// None: Reduce Motion or the line wiper is off. Any left over is cleared.
+    case off = 0
+    /// Left-over water runs and dries; the blade adds none.
+    case settle = 1
+    /// The moving blade leaves streaks and edge water too.
+    case deposit = 2
+}
 enum GlassHover { case outside, inside }
 
 enum GlassPlaybackPhase {
@@ -66,6 +75,13 @@ enum GlassMetrics {
     static let maxFrameDelta: Double = 0.1
     static let preferredFramesPerSecond = 60
     static let maskThreadgroupSize = 16
+    /// The drips' clock wraps at this many seconds, so Float keeps sub-frame precision however long the glass runs.
+    static let dripClockPeriod: Double = 256
+
+    /// How wet the glass looks, 0…1, from rain and the eased condensation: how much water the line wiper moves.
+    static func wetness(rain: Float, fog: Float) -> Float {
+        min(max(rain * 1.2 + fog * 0.6, 0), 1)
+    }
 }
 
 /// Condensation on a piece of glass, easing towards what its playback phase and hover call for.
@@ -127,18 +143,20 @@ struct GlassFrameInput {
 struct GlassReadingInput {
     /// Current word box. nil = no glow.
     var wordRect: CGRect?
-    /// Current line box. nil = no wiper stamp (and no ridge).
+    /// Current line box. nil = no wiper stamp (and no blade).
     var lineRect: CGRect?
     /// Where the wiped band starts: the pane's left edge. The mask fades in just left of it, out of sight.
     var lineStartX: CGFloat
-    /// X of the wiper blade's centre on the current line (spoken point + wiperLead); top and bottom lean ±wiperSlant.
+    /// X of the wiper blade's centre on the current line (spoken point + wiperLead).
     var wiperX: CGFloat
-    /// Bright ridge + dark line at the wiper edge (only meaningful while lineRect is non-nil).
+    /// The blade and the water it pushes (only meaningful while lineRect is non-nil).
     var ridge: GlassFeature
     /// Whole points the text moved up since the previous frame; the wipe mask scrolls with it.
     var shiftY: CGFloat
+    /// Index of the line in lineRect. The blade leaves water only on glass it crossed on the same line.
+    var line: Int?
 
-    static let none = GlassReadingInput(wordRect: nil, lineRect: nil, lineStartX: 0, wiperX: 0, ridge: .off, shiftY: 0)
+    static let none = GlassReadingInput(wordRect: nil, lineRect: nil, lineStartX: 0, wiperX: 0, ridge: .off, shiftY: 0, line: nil)
 }
 
 // MARK: - Shader struct mirrors (see GlassShaderCommon.h)
@@ -158,7 +176,11 @@ struct MaskUniforms {
     var wiperMode: UInt32 = GlassFeature.off.shaderValue
     var sweepMode: UInt32 = GlassFeature.off.shaderValue
     var clearMode: UInt32 = GlassMaskReset.keep.rawValue
-    var wiperSlant: Float = 5
+    var wiperArc: Float = 16
+    var wiperPrevX: Float = 0
+    var waterMode: UInt32 = GlassWater.off.rawValue
+    var dripClock: Float = 0
+    var wetness: Float = 0
     var _pad0: UInt32 = 0
     var _pad1: UInt32 = 0
     var _pad2: UInt32 = 0
@@ -189,13 +211,17 @@ struct GlassUniforms {
     var wordMode: UInt32 = GlassFeature.off.shaderValue
     var wiperMode: UInt32 = GlassFeature.off.shaderValue
     var sweepMode: UInt32 = GlassFeature.off.shaderValue
-    var wiperSlant: Float = 5
+    var wiperArc: Float = 16
     var glowStrength: Float = 1
-    var _pad2: UInt32 = 0
+    var lineStartX: Float = 0
     // Haze brightness, haze warmth, surface grain and edge sheen.
     var background = SIMD4<Float>(0.24, 0, 1, 1)
     /// RGB of the light behind the current word; w is unused.
     var glowColor = SIMD4<Float>(repeating: 0)
+    var wetness: Float = 0
+    var _pad3: UInt32 = 0
+    var _pad4: UInt32 = 0
+    var _pad5: UInt32 = 0
 }
 
 extension SIMD4 where Scalar == Float {

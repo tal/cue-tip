@@ -74,8 +74,8 @@ final class ReadingPaneDriver {
     private static let maxScrollDelta: TimeInterval = 0.05
     private static let wiperDurationShare: TimeInterval = 0.85
     private static let minWordDuration: TimeInterval = 0.06
-    /// How far past the pane's edges the blade starts and ends, on top of its slant, so that its ridge is out of sight.
-    private static let wiperOvershoot: CGFloat = 4
+    /// How far past the pane's edges the blade starts and ends, on top of its lean, so that it and its water are out of sight.
+    private static let wiperOvershoot: CGFloat = 8
     private static let hitPadding: CGFloat = 4
     /// More words than this changing at once (a long seek) snap instead of fading.
     private static let maxFadingWords = 240
@@ -267,10 +267,16 @@ final class ReadingPaneDriver {
         let wordRect = textView.convert(word.rect, to: paneView)
         let lineRect = textView.convert(line.rect, to: paneView)
         let box = scrollView.convert(scrollView.bounds, to: paneView)
-        func visible(_ rect: CGRect) -> Bool { rect.minY >= box.minY - 0.5 && rect.maxY <= box.maxY + 0.5 }
-        // Blade centres with the whole slanted blade off the glass. The wipe spans the pane, not just the text area.
         let pane = paneView.bounds
-        let overshoot = abs(CGFloat(settings.wiperSlant)) + Self.wiperOvershoot
+        // On screen in the text area and inside the glass (not under a collapsed pane's pill).
+        func visible(_ rect: CGRect) -> Bool {
+            rect.minY >= max(box.minY, pane.minY) - 0.5 && rect.maxY <= min(box.maxY, pane.maxY) + 0.5
+        }
+        // Blade centres with the whole leaning blade off the glass. The wipe spans the pane, not just the text area.
+        // At the pane's edges the arm leans by 4 * arc / width (see wiperSpace in GlassShaderCommon.h).
+        let arc = CGFloat(settings.wiperArc)
+        let halfBlade = line.rect.height / 2 + 7 + arc / 2
+        let overshoot = halfBlade * 4 * arc / max(pane.width, 1) + Self.wiperOvershoot
         let leftmost = pane.minX - overshoot
         let rightmost = pane.maxX + overshoot
 
@@ -283,14 +289,19 @@ final class ReadingPaneDriver {
                 input.lineRect = previousRect
                 input.lineStartX = pane.minX
                 input.wiperX = rightmost
+                input.line = previousLine
                 if phase == .playing { input.wordRect = wordRect }
                 return input
             }
         }
         guard visible(lineRect) else { return input }
+        // No word of this stream has been matched yet (a fresh play of the same text): the index is the old item's,
+        // so neither wipe nor show the blade there.
+        guard timing != nil else { return input }
 
         let progress = wiperProgress(index: index, timing: timing)
         input.lineRect = lineRect
+        input.line = word.line
         input.lineStartX = pane.minX
         // The blade tracks the spoken point plus the lead, except that the first word of a line sweeps in from the
         // pane's left edge and the last word carries it to the right one, so every line is wiped edge to edge.
@@ -298,13 +309,9 @@ final class ReadingPaneDriver {
         let from = index == line.firstWord ? leftmost : wordRect.minX + lead
         let to = index == line.lastWord ? rightmost : wordRect.maxX + lead
         input.wiperX = from + (to - from) * progress
-        switch phase {
-        case .playing:
-            input.wordRect = wordRect
-            input.ridge = progress < 1 ? .on : .off
-        case .holding, .stopped:
-            input.ridge = .off
-        }
+        // The squeegee rests on the glass between words and while paused, instead of blinking off.
+        input.ridge = .on
+        if phase == .playing { input.wordRect = wordRect }
         return input
     }
 

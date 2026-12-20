@@ -36,8 +36,9 @@ Reading-text controls on the same panel:
 | Text size (pt) | 14–30 (17) | Avenir Next size, with the font’s natural line height |
 | Upcoming opacity | 0.4–1 (0.74) | White opacity of words not yet spoken |
 | Glow strength | 0–2 (1) | Glow behind the current word, in the highlight color (only while playing) |
-| Wiper arc (pt) | 0–32 (16) | Curve of the line wiper's leading edge |
-| Line wiper | On / Off (On) | Off clears each word at once, with no moving ridge (as under Reduce Motion) |
+| Wiper arc (pt) | 0–32 (16) | How much the squeegee's sweep bows across the pane. It swings on an arm pivoted far below the glass, so more arc means a shorter arm and a blade that leans more at the edges; 0 is a straight, upright pull. The wiped strip always stays on the spoken line plus a 7pt margin |
+| Wiper lead (pt) | −24–24 (5) | How far the squeegee runs ahead of the spoken point |
+| Line wiper | On / Off (On) | Off clears each word at once, with no moving squeegee or water (as under Reduce Motion) |
 
 Response-card controls on the same panel:
 

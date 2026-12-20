@@ -4,7 +4,7 @@ import Foundation
 enum GlassParameter: CaseIterable {
     case rain, dropSize, condensation, rebeadSeconds, beadDarkness, runningDropFrequency
     case frost, tint, hazeBrightness, hazeWarmth, surfaceGrain, edgeSheen
-    case textSize, upcomingOpacity, glowStrength, wiperSlant, wiperLead
+    case textSize, upcomingOpacity, glowStrength, wiperArc, wiperLead
     // Notifications (phase 3): not shader inputs
     case peekWidth, cardWidth
 
@@ -25,7 +25,7 @@ enum GlassParameter: CaseIterable {
         switch self {
         case .rain, .dropSize, .condensation, .rebeadSeconds, .beadDarkness, .runningDropFrequency: return .glass
         case .frost, .tint, .hazeBrightness, .hazeWarmth, .surfaceGrain, .edgeSheen: return .background
-        case .textSize, .upcomingOpacity, .glowStrength, .wiperSlant, .wiperLead: return .readingPane
+        case .textSize, .upcomingOpacity, .glowStrength, .wiperArc, .wiperLead: return .readingPane
         case .peekWidth, .cardWidth: return .notifications
         }
     }
@@ -47,7 +47,7 @@ enum GlassParameter: CaseIterable {
         case .textSize: return "Text size (pt)"
         case .upcomingOpacity: return "Upcoming opacity"
         case .glowStrength: return "Glow strength"
-        case .wiperSlant: return "Wiper slant (pt)"
+        case .wiperArc: return "Wiper arc (pt)"
         case .wiperLead: return "Wiper lead (pt)"
         case .peekWidth: return "Peek width (pt)"
         case .cardWidth: return "Card width (pt)"
@@ -68,7 +68,7 @@ enum GlassParameter: CaseIterable {
         case .textSize: return 14...30
         case .upcomingOpacity: return 0.4...1
         case .glowStrength: return 0...2
-        case .wiperSlant: return 0...16
+        case .wiperArc: return 0...32
         case .wiperLead: return -24...24
         case .peekWidth: return 30...160
         case .cardWidth: return 280...440
@@ -92,7 +92,7 @@ enum GlassParameter: CaseIterable {
         case .textSize: return "glass.textSize"
         case .upcomingOpacity: return "glass.upcomingOpacity"
         case .glowStrength: return "glass.glowStrength"
-        case .wiperSlant: return "glass.wiperSlant"
+        case .wiperArc: return "glass.wiperArc"
         case .wiperLead: return "glass.wiperLead"
         case .peekWidth: return "glass.peekWidth"
         case .cardWidth: return "glass.cardWidth"
@@ -116,7 +116,7 @@ enum GlassParameter: CaseIterable {
         case .textSize: return "textSize"
         case .upcomingOpacity: return "upcomingOpacity"
         case .glowStrength: return "glowStrength"
-        case .wiperSlant: return "wiperSlant"
+        case .wiperArc: return "wiperArc"
         case .wiperLead: return "wiperLead"
         case .peekWidth: return "peekWidth"
         case .cardWidth: return "cardWidth"
@@ -127,7 +127,7 @@ enum GlassParameter: CaseIterable {
 
     func format(_ value: Float) -> String {
         switch self {
-        case .rebeadSeconds, .textSize, .wiperSlant, .wiperLead: return String(format: "%.1f", value)
+        case .rebeadSeconds, .textSize, .wiperArc, .wiperLead: return String(format: "%.1f", value)
         case .peekWidth, .cardWidth: return String(format: "%.0f", value)
         default: return String(format: "%.2f", value)
         }
@@ -151,7 +151,8 @@ struct GlassSettings: Equatable {
     var textSize: Float = 17
     var upcomingOpacity: Float = 0.74
     var glowStrength: Float = 1
-    var wiperSlant: Float = 5
+    /// How far the sweep of the squeegee bows across the pane, pts. It swings on an arm pivoted far below the glass; 0 is a straight pull.
+    var wiperArc: Float = 16
     /// Offset of the squeegee's centre from the spoken point, pts: positive is ahead (right), negative sits back into the word.
     var wiperLead: Float = 5
     // Notifications (phase 3)
@@ -185,7 +186,7 @@ struct GlassSettings: Equatable {
             case .textSize: return textSize
             case .upcomingOpacity: return upcomingOpacity
             case .glowStrength: return glowStrength
-            case .wiperSlant: return wiperSlant
+            case .wiperArc: return wiperArc
             case .wiperLead: return wiperLead
             case .peekWidth: return peekWidth
             case .cardWidth: return cardWidth
@@ -209,7 +210,7 @@ struct GlassSettings: Equatable {
             case .textSize: textSize = v
             case .upcomingOpacity: upcomingOpacity = v
             case .glowStrength: glowStrength = v
-            case .wiperSlant: wiperSlant = v
+            case .wiperArc: wiperArc = v
             case .wiperLead: wiperLead = v
             case .peekWidth: peekWidth = v
             case .cardWidth: cardWidth = v
