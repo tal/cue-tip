@@ -150,7 +150,6 @@ private struct PlaybackSettingsView: View {
 
     @AppStorage(PlaybackController.rateDefaultsKey) private var rate = 1.0
     @AppStorage(AutoAdvance.defaultsKey) private var autoAdvance = AutoAdvance.defaultValue
-    @AppStorage(CardLinger.defaultsKey) private var linger = CardLinger.defaultValue
     @AppStorage(PaneCollapse.defaultsKey) private var collapse = PaneCollapse.defaultValue
 
     var body: some View {
@@ -177,14 +176,6 @@ private struct PlaybackSettingsView: View {
                     .settingsFooter()
             }
             Section {
-                Picker(selection: $linger) {
-                    ForEach(CardLinger.allCases, id: \.self) { linger in
-                        Text(linger.displayName).tag(linger)
-                    }
-                } label: {
-                    Text("Keep Response Cards On Screen")
-                    Text("Dismissed responses stay in History.")
-                }
                 Picker(selection: $collapse) {
                     ForEach(PaneCollapse.allCases, id: \.self) { collapse in
                         Text(collapse.displayName).tag(collapse)
@@ -208,12 +199,23 @@ private struct PlaybackSettingsView: View {
     }
 }
 
-/// The response cards: which colour each kind of notification's raindrop is.
+/// The response cards: how long they stay and which colour each kind of notification's raindrop is.
 private struct NotificationSettingsView: View {
     @ObservedObject var glass: GlassSettingsStore
+    @AppStorage(CardLinger.defaultsKey) private var linger = CardLinger.defaultValue
 
     var body: some View {
         Form {
+            Section {
+                Picker(selection: $linger) {
+                    ForEach(CardLinger.allCases, id: \.self) { linger in
+                        Text(linger.displayName).tag(linger)
+                    }
+                } label: {
+                    Text("Keep Response Cards On Screen")
+                    Text("Dismissed responses stay in History.")
+                }
+            }
             Section {
                 ForEach(CardKind.allCases, id: \.self) { kind in
                     ColorChoiceRow(title: kind.title, subtitle: kind.origin, current: glass.settings.dropColors[kind]) {
