@@ -34,10 +34,10 @@ struct UpdatePromptView: View {
                     .foregroundStyle(.secondary)
                 buttons { Button("OK") { updates.remindLater() }.keyboardShortcut(.defaultAction) }
 
-            case .available(let release, let version):
-                available(release: release, version: version)
+            case .available(let offer):
+                available(release: offer.release, version: offer.version)
 
-            case .downloading(let progress):
+            case .downloading(_, let progress):
                 Text("Downloading Update…").font(.headline)
                 TransferMeter(progress: progress) { updates.cancelInstall() }
                 Text(verbatim: progress.text).font(.callout).foregroundStyle(.secondary).monospacedDigit()
@@ -52,7 +52,7 @@ struct UpdatePromptView: View {
                 ProgressView().controlSize(.small)
                 Text("cue-tip will quit and reopen.").font(.callout).foregroundStyle(.secondary)
 
-            case .failed(let error):
+            case .failed(let error, _):
                 Text("The update didn't work").font(.headline)
                 Text(verbatim: error.localizedDescription)
                     .textSelection(.enabled)

@@ -34,8 +34,6 @@ jobs:
       # top-level cue-tip.app in the zip are a contract with the in-app updater (CueTip/Update/GitHubRelease.swift
       # and ReleaseVersion.swift). Installed copies parse them; change them only together with the updater.
       ZIP_NAME: cue-tip-macOS-universal.zip
-      # Same string as UpdateInstaller.requirementText in CueTip/Update/UpdateInstaller.swift; keep them equal.
-      UPDATE_REQUIREMENT: 'identifier "by.tal.cue-tip" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "54JQ6X759W"'
     steps:
       # The `runner` context isn't available in job-level env, so derive the
       # temp paths here. First step, so the always() cleanup sees them.
@@ -233,7 +231,10 @@ jobs:
           app="$check_dir/cue-tip.app"
           [[ -d "$app" && ! -L "$app" ]] || { echo "::error::cue-tip.app is not a folder"; exit 1; }
           codesign --verify --deep --strict --verbose=2 "$app"
-          codesign --verify --deep --strict -R="$UPDATE_REQUIREMENT" "$app"
+          # The Developer ID requirement the updater checks, read from the Swift source so there is one copy.
+          requirement="$(sed -n 's/^[[:space:]]*static let requirementText = #"\(.*\)"#$/\1/p' CueTip/Update/UpdateInstaller.swift)"
+          [[ -n "$requirement" ]] || { echo "::error::Could not read UpdateInstaller.requirementText"; exit 1; }
+          codesign --verify --deep --strict -R="$requirement" "$app"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=4 "$app"
           plist="$app/Contents/Info.plist"

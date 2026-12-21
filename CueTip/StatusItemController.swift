@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
@@ -7,7 +8,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private var playbackToken: ObservationToken?
     private let updates: UpdateController
-    private var updatesToken: ObservationToken?
+    private var updatesSubscription: AnyCancellable?
+    /// The SF Symbol on the button, so the image is only rebuilt when it changes (progress updates arrive ten times a second).
+    private var iconSymbol: String?
 
     init(coordinator: AppCoordinator, hotkeys: HotkeyManager, updates: UpdateController) {
         self.coordinator = coordinator
@@ -20,26 +23,29 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         statusItem.menu = menu
-        updateIcon()
-
         playbackToken = coordinator.playback.addObserver { [weak self] event in
-            if case .statusChanged = event { self?.updateIcon() }
+            guard let self, case .statusChanged = event else { return }
+            self.updateIcon(for: self.updates.state)
         }
-        updatesToken = updates.addObserver { [weak self] _ in self?.updateIcon() }
+        // `$state` publishes before the property changes, so the icon is worked out from the value it sends.
+        // It also sends the current value now, which sets the first icon.
+        updatesSubscription = updates.$state.sink { [weak self] state in self?.updateIcon(for: state) }
     }
 
     deinit {
         MainActor.assumeIsolated { NSStatusBar.system.removeStatusItem(statusItem) }
     }
 
-    private func updateIcon() {
+    private func updateIcon(for updateState: UpdateState) {
         var symbol = "text.bubble"
         if case .playing = coordinator.playback.status {
             symbol = "waveform"
-        } else if updates.waitingUpdate != nil {
+        } else if case .available = updateState {
             // An update is waiting. Not while reading, when the waveform says more.
             symbol = "arrow.down.circle"
         }
+        guard symbol != iconSymbol else { return }
+        iconSymbol = symbol
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "cue-tip")
         image?.isTemplate = true
         statusItem.button?.image = image
@@ -53,19 +59,21 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let hasCurrent = playback.currentItemID != nil
         let hasPlayable = hasCurrent || !coordinator.store.items.isEmpty
 
+        let updateItem: (title: String, enabled: Bool)?
         switch updates.state {
-        case .available(_, let version):
-            add(to: menu, "Update Available: \(version.display)…", #selector(showUpdate))
-            menu.addItem(.separator())
-        case .downloading(let progress):
+        case .available(let offer):
+            updateItem = ("Update Available: \(offer.version.display)…", true)
+        case .downloading(_, let progress):
             let percent = progress.fraction.formatted(.percent.precision(.fractionLength(0)))
-            add(to: menu, "Downloading Update… \(percent)", #selector(showUpdate), enabled: false)
-            menu.addItem(.separator())
+            updateItem = ("Downloading Update… \(percent)", false)
         case .verifying, .installing:
-            add(to: menu, "Installing Update…", #selector(showUpdate), enabled: false)
-            menu.addItem(.separator())
+            updateItem = ("Installing Update…", false)
         case .idle, .checking, .upToDate, .failed:
-            break
+            updateItem = nil
+        }
+        if let updateItem {
+            add(to: menu, updateItem.title, #selector(showUpdate), enabled: updateItem.enabled)
+            menu.addItem(.separator())
         }
 
         add(to: menu, "Open cue-tip…", #selector(openWindow))
@@ -96,7 +104,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        add(to: menu, "Check for Updates…", #selector(checkForUpdates), enabled: updates.isBusy == .quiet)
+        add(to: menu, "Check for Updates…", #selector(checkForUpdates), enabled: updates.activity == .quiet)
         add(to: menu, "Quit cue-tip", #selector(quit))
     }
 

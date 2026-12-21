@@ -71,7 +71,7 @@ enum UpdateInstaller {
     static let bundleName = "cue-tip.app"
 
     /// Developer ID Application, team 54JQ6X759W, identifier by.tal.cue-tip.
-    /// `.github/workflows/release.yml` checks every release zip against the same string; keep them equal.
+    /// `.github/workflows/release.yml` reads this line to check every release zip, so keep it one raw-string line.
     static let requirementText = #"identifier "by.tal.cue-tip" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "54JQ6X759W""#
 
     private static let validityFlags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
@@ -106,10 +106,43 @@ enum UpdateInstaller {
         return SecCodeCheckValidity(me, [], requirement) == errSecSuccess
     }
 
-    // MARK: Work directory
+    // MARK: Staging
+
+    /// The verified copy, and the work folder that holds it.
+    struct StagedUpdate {
+        let app: URL
+        let workDirectory: URL
+    }
+
+    /// Downloads the release's zip (fetching its `.sha256` alongside when GitHub gave no digest), checks size and
+    /// SHA-256, unpacks it into a fresh work folder on the app's volume and verifies the unpacked app. Runs off the
+    /// main actor and stops at the next step when its task is cancelled. The zip is always removed; the work folder
+    /// is removed unless this returns.
+    static func stage(_ asset: GitHubRelease.Asset, of release: GitHubRelease, expected: ReleaseVersion,
+                      running: ReleaseVersion, checker: UpdateChecker, progress: @escaping UpdateDownload.Progress,
+                      verifying: @escaping @Sendable () async -> Void) async throws -> StagedUpdate {
+        async let expectedSHA256 = checker.expectedSHA256(of: asset, in: release)
+        let zip = try await UpdateDownload().run(asset.browserDownloadURL, maxBytes: Int64(asset.size), progress: progress)
+        defer { try? FileManager.default.removeItem(at: zip) }
+        await verifying()
+        try verifyDigest(file: zip, size: asset.size, sha256: try await expectedSHA256)
+        try Task.checkCancellation()
+
+        let workDirectory = try makeWorkDirectory()
+        do {
+            let app = try extract(zip: zip, into: workDirectory)
+            try Task.checkCancellation()
+            try verifyBundle(app, expected: expected, running: running)
+            try Task.checkCancellation()
+            return StagedUpdate(app: app, workDirectory: workDirectory)
+        } catch {
+            try? FileManager.default.removeItem(at: workDirectory)
+            throw error
+        }
+    }
 
     /// A fresh folder on the app's own volume, so the verified copy is the one that is swapped in, by a rename.
-    static func makeWorkDirectory(appropriateFor bundleURL: URL = Bundle.main.bundleURL) throws -> URL {
+    private static func makeWorkDirectory(appropriateFor bundleURL: URL = Bundle.main.bundleURL) throws -> URL {
         do {
             return try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                appropriateFor: bundleURL, create: true)
@@ -118,40 +151,15 @@ enum UpdateInstaller {
         }
     }
 
-    static func removeWorkDirectory(_ url: URL?) {
-        guard let url else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
-
     // MARK: Integrity
 
-    /// The byte count must equal the asset's, then the SHA-256 must equal GitHub's digest or the `.sha256` asset's.
-    static func verifyDigest(file: URL, asset: GitHubRelease.Asset, release: GitHubRelease) async throws {
+    /// The byte count must equal the asset's, then the SHA-256 must equal the expected one.
+    private static func verifyDigest(file: URL, size expectedSize: Int, sha256 expected: String) throws {
         let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
-        guard let size = (attributes?[.size] as? NSNumber)?.intValue, size == asset.size,
+        guard let size = (attributes?[.size] as? NSNumber)?.intValue, size == expectedSize,
               GitHubRelease.checkSize(size) == .acceptable
         else { throw UpdateError.tooLarge }
-
-        let expected: String
-        if let digest = asset.expectedSHA256() {
-            expected = digest
-        } else {
-            expected = try await fetchChecksumFile(release)
-        }
         guard try sha256(of: file) == expected else { throw UpdateError.digestMismatch }
-    }
-
-    private static func fetchChecksumFile(_ release: GitHubRelease) async throws -> String {
-        guard let asset = release.checksumAsset(), asset.size <= GitHubRelease.maxChecksumBytes,
-              GitHubRelease.isAllowedDownloadHost(asset.browserDownloadURL) == .allowed
-        else { throw UpdateError.digestMismatch }
-        let download = UpdateDownload()
-        let file = try await download.run(asset.browserDownloadURL, maxBytes: Int64(GitHubRelease.maxChecksumBytes)) { _, _ in }
-        defer { try? FileManager.default.removeItem(at: file) }
-        guard let text = try? String(contentsOf: file, encoding: .utf8),
-              let hash = GitHubRelease.parseShasumFile(text, expectedName: GitHubRelease.appAssetName)
-        else { throw UpdateError.digestMismatch }
-        return hash
     }
 
     static func sha256(of file: URL) throws -> String {
@@ -246,27 +254,20 @@ enum UpdateInstaller {
 
     // MARK: Swap and relaunch
 
-    /// Waits for the old process to exit (up to about ten minutes), opens the new app, then deletes the work folder, which by then holds the
-    /// old bundle. Values arrive as positional arguments ($1 pid, $2 app path, $3 work folder), never interpolated.
+    /// Waits for the old process to exit (so its single-instance socket is gone), at most about ten minutes, then opens
+    /// the new app. Values arrive as positional arguments ($1 pid, $2 app path), never interpolated. The work folder,
+    /// which holds the old bundle, is removed by the next launch (`UpdateController.resolvePendingInstall`).
     private static let relaunchScript = """
-    pid="$1"; app="$2"; work="$3"
     i=0
-    while /bin/kill -0 "$pid" 2>/dev/null; do
-      i=$((i + 1))
-      # After about ten minutes, stop waiting and carry on, so the work folder never lingers.
-      if [ "$i" -gt 6000 ]; then break; fi
-      /bin/sleep 0.1
-    done
-    /usr/bin/open "$app"
-    /bin/rm -rf "$work"
+    while /bin/kill -0 "$1" 2>/dev/null && [ "$i" -lt 6000 ]; do i=$((i + 1)); /bin/sleep 0.1; done
+    /usr/bin/open "$2"
     """
 
     /// Swaps the verified copy into place and quits; the relauncher opens the new copy once this process is gone, so
     /// `shutdown()` has unlinked the socket and the new copy becomes the running instance.
     /// On a failed swap, nothing on disk has changed.
     @MainActor
-    static func swapAndRelaunch(staged: URL, workDirectory: URL, bundleURL: URL = Bundle.main.bundleURL,
-                                onSwapped: () -> Void) throws {
+    static func swapAndRelaunch(staged: URL, bundleURL: URL = Bundle.main.bundleURL, onSwapped: () -> Void) throws {
         if renamex_np(staged.path, bundleURL.path, UInt32(RENAME_SWAP)) != 0 {
             let code = errno
             guard code == ENOTSUP || code == EINVAL else {
@@ -283,7 +284,7 @@ enum UpdateInstaller {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", relaunchScript, "sh",
-                             String(ProcessInfo.processInfo.processIdentifier), bundleURL.path, workDirectory.path]
+                             String(ProcessInfo.processInfo.processIdentifier), bundleURL.path]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -330,6 +331,10 @@ final class UpdateDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sen
     private var progress: Progress = { _, _ in }
     private var maxBytes: Int64 = 0
     private var cancelled = Cancellation.running
+    private var lastReport = Date.distantPast
+
+    /// Progress is reported at most this often, plus once when the last byte arrives.
+    private static let reportInterval: TimeInterval = 0.1
 
     private enum Cancellation { case running, cancelled }
 
@@ -398,16 +403,19 @@ final class UpdateDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sen
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        let now = Date()
         lock.lock()
         let limit = maxBytes
         let report = progress
+        let due = now.timeIntervalSince(lastReport) >= Self.reportInterval || totalBytesWritten == totalBytesExpectedToWrite
+        if due { lastReport = now }
         lock.unlock()
         if totalBytesWritten > limit || totalBytesExpectedToWrite > limit {
             downloadTask.cancel()
             finish(.failure(UpdateError.tooLarge))
             return
         }
-        report(totalBytesWritten, totalBytesExpectedToWrite)
+        if due { report(totalBytesWritten, totalBytesExpectedToWrite) }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {

@@ -57,7 +57,16 @@ cue-tip now finds newer GitHub releases, offers them in a **Software Update** wi
 
 - The GUI smoke test (`CUETIP_UPDATE_PRETEND_VERSION=0.0.1-build.0` on the Debug build) was not run, because the user's own cue-tip was running and a second copy hands off to it and quits.
 - The real swap and relaunch can only be tested with two consecutive Developer ID releases that both contain the updater. `v0.1.0-build.1` has no updater, so the first updater build must be installed by hand.
-- Open decisions are listed in the TODO block in `CueTip/Update/UpdateController.swift`.
+
+## Open decisions (before merging)
+
+These were a TODO block at the top of `UpdateController.swift`; they live here now.
+
+1. **Bootstrap.** `v0.1.0-build.1` has no updater. Plan two releases (bump `MARKETING_VERSION`, e.g. to 0.2.0, for the first and install it by hand), so the real swap-and-relaunch path is exercised by the second.
+2. **Default schedule.** `UpdateController.init` falls back to `.automatic`: one unauthenticated GitHub request 15 s after launch, then about daily. Switch the fallback to `.manual` if checks should be opt-in.
+3. **Rollback.** There is no launch watchdog; a build that fails to start needs a manual reinstall.
+4. **Non-writable install locations** open the release page; there is no admin-authorization install path.
+5. **Prereleases.** `release.yml` fails for a non-numeric `MARKETING_VERSION` (e.g. `0.2.0-beta`); prereleases are unsupported.
 
 ## Bugs found in review (all fixed)
 
@@ -69,3 +78,35 @@ cue-tip now finds newer GitHub releases, offers them in a **Software Update** wi
 | `UpdateController.openReleasePage` | Opened the API's `html_url` unchecked | New `GitHubRelease.safeReleasePage` requires https, host `github.com`, no port or user, and a path under `/tal/cue-tip/releases`; otherwise the releases page opens. Covered in `Tests/UpdateVersionTests.swift` |
 
 Not changed: the relaunch script still runs `ditto` and `spctl` to completion once started; cancellation takes effect between steps.
+
+## Simplify pass
+
+A code-quality pass over the branch, with no intended change to what the person sees.
+
+| Where | Simplified |
+|---|---|
+| `UpdateController` | Removed the hand-rolled observer registry (`addObserver`, `emit`, the main-thread token hop). The status item subscribes to `$state` with Combine |
+| `StatusItemController` | Rebuilds the menu bar icon only when its SF Symbol changes, not on each of the ten-a-second progress updates. Works the icon out from the value `$state` sends, because `@Published` publishes before the property changes. The update menu item is one optional `(title, enabled)` followed by one separator |
+| `UpdateController.eligibility` | Lazy, so `SecCodeCheckValidity` runs when Settings, the window or Install first reads it, not on the launch path |
+| `UpdateDownload` | Throttles progress to ten a second under its own lock, before anything hops to the main actor. `DownloadMeter` is gone; the controller keeps a `TransferSpeed` |
+| `UpdateChecker.expectedSHA256(of:in:)` | The `.sha256` fallback is a plain data request on the checker's ephemeral session. A per-task delegate keeps the GitHub-hosts-only redirect rule. It starts with the zip download (`async let`) instead of after it, and returns GitHub's `digest` at once when there is one |
+| `UpdateState` | One source of truth: `.checking`, `.available`, `.downloading`, `.verifying`, `.installing` and `.failed` carry an `UpdateOffer` (release, version and which kind of check found it), so `latest` and `waitingUpdate` are gone. `.upToDate` has no date; views read `lastCheckDate` |
+| Deferred prompt | `PendingPrompt` is gone. On every playback status change, `presentIfDue()` shows an offer that an automatic check found, if its tag wasn't prompted and nothing is playing. `promptedTag` is written only there. `foundBy` keeps manual finds from popping up later, as before |
+| Timer | `armTimer()` replaces the repeated `schedule == .automatic ? launchDelay : nil`. Dropped the redundant `schedule == .manual` guard in `check(kind: .automatic)`, because the timer only runs when checks are automatic |
+| `UpdateCheckSchedule` | Inlined the single-use `defaultValue` and `saved()`; the defaults key stays |
+| `UpdateDecision.skipped` | No payload |
+| `ReleaseVersion` | Dropped `CustomStringConvertible` and `tag` (only a test used it). `init?(tag:)` requires the leading `v`, splits on `-build.` and reuses `init?(shortVersion:build:)`, which validates once. The memberwise init is private and non-failable. A trailing newline after the build, which the old regex's `$` let through, is now rejected. Tests add `v1-build.2-build.3` and `v0.1.0-build.+1` |
+| `isBusy` | Renamed `activity`, because it returns `UpdateActivity` |
+| Install flow | One `UpdateInstaller.stage(...)` runs off the main actor: download with checksum alongside, size and SHA-256, a fresh work folder, `ditto`, bundle checks. It removes the zip with `defer`, and the work folder on any failure. The controller awaits it inside `installTask`, so Cancel and `stop()` propagate without `Task.detached`, a hand-forwarded cancellation or a stored `UpdateDownload` |
+| Relaunch | The script is now the minimal wait loop (at most about ten minutes, then `open` anyway). The old bundle's work folder is recorded in `updates.pendingWorkDirectory` at swap time and removed by `resolvePendingInstall()` on the next launch, off the main thread |
+| `release.yml` | The verify step reads `UpdateInstaller.requirementText` from the Swift source with `sed` and fails if that reads nothing, instead of keeping a copy in `UPDATE_REQUIREMENT` |
+| Housekeeping | Deleted the stale TODO block, which said the work was uncommitted; its open decisions are above |
+
+Skipped on purpose: a `ProcessRunner` shared with PluginLink, injecting the Debug pretend-version hook, a menu-contribution API, an Xcode test target and a CLI verify mode. These are wider refactors than a cleanup pass, and they reach outside the updater.
+
+Verified after the pass:
+
+- Debug and the CI-equivalent universal Release build succeed unsigned with no new warnings.
+- Both standalone `swiftc` test programs pass.
+- A scratch harness ran the new `.sha256` fallback against the live `v0.1.0-build.1` release, with the API digest stripped. It followed the redirect to `release-assets.githubusercontent.com` and returned the same hash as GitHub's `digest`.
+- The `sed` in `release.yml` yields exactly the Swift constant (compiled and compared) and the old `UPDATE_REQUIREMENT` value.

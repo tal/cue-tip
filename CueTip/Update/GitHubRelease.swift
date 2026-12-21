@@ -8,7 +8,7 @@ enum UpdateDecision: Equatable {
     case upToDate
     case available(GitHubRelease, ReleaseVersion)
     /// Newer, but the person chose Skip This Version for it. Only automatic checks skip.
-    case skipped(ReleaseVersion)
+    case skipped
     /// The latest release's tag is not `v<version>-build.<n>`.
     case unparseable
 }
@@ -149,7 +149,7 @@ struct GitHubRelease: Codable, Equatable {
         switch kind {
         case .automatic:
             guard release.appAsset() != nil else { return .upToDate }
-            if skippedTag == release.tagName { return .skipped(latest) }
+            if skippedTag == release.tagName { return .skipped }
             return .available(release, latest)
         case .manual:
             return .available(release, latest)

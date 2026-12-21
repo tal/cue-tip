@@ -24,7 +24,7 @@ struct UpdateSettingsView: View {
                             ProgressView().controlSize(.small)
                         }
                         Button("Check Now") { updates.check(kind: .manual) }
-                            .disabled(updates.isBusy == .busy)
+                            .disabled(updates.activity == .busy)
                     }
                 } label: {
                     Text("Last Checked")
@@ -61,13 +61,13 @@ struct UpdateSettingsView: View {
             Text("Checking…").foregroundStyle(.secondary)
         case .upToDate:
             Text(verbatim: "cue-tip \(updates.currentVersion?.display ?? "") is the latest version.")
-        case .available(_, let version):
+        case .available(let offer):
             LabeledContent {
                 Button(updates.eligibility == .selfInstall ? "Install…" : "Details…") { updates.presentPrompt() }
             } label: {
-                Text(verbatim: "cue-tip \(version.display) is available")
+                Text(verbatim: "cue-tip \(offer.version.display) is available")
             }
-        case .downloading(let progress):
+        case .downloading(_, let progress):
             LabeledContent {
                 TransferMeter(progress: progress) { updates.cancelInstall() }
             } label: {
@@ -78,7 +78,7 @@ struct UpdateSettingsView: View {
             Text("Verifying the download…")
         case .installing:
             Text("Installing… cue-tip will quit and reopen.")
-        case .failed(let error):
+        case .failed(let error, _):
             LabeledContent {
                 Button("Open Release Page") { updates.openReleasePage() }
             } label: {

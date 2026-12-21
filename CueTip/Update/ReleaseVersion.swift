@@ -5,13 +5,12 @@ import Foundation
 /// The tag format is a contract with `.github/workflows/release.yml`, which names releases
 /// `v<MARKETING_VERSION>-build.<run number>` and sets the same run number as `CFBundleVersion`.
 /// Foundation only, so `Tests/UpdateVersionTests.swift` can compile it on its own.
-struct ReleaseVersion: Comparable, CustomStringConvertible {
+struct ReleaseVersion: Comparable {
     /// The dotted marketing version's parts, such as `[0, 2, 0]`.
     let marketing: [Int]
     let build: Int
 
-    init?(marketing: [Int], build: Int) {
-        guard !marketing.isEmpty, marketing.allSatisfy({ $0 >= 0 }), build >= 0 else { return nil }
+    private init(marketing: [Int], build: Int) {
         self.marketing = marketing
         self.build = build
     }
@@ -19,23 +18,24 @@ struct ReleaseVersion: Comparable, CustomStringConvertible {
     /// Parses `v<dotted numbers>-build.<number>`. Anything else, such as `v0.1.0`, `vv0.1.0-build.1`,
     /// a prerelease suffix or a stray tag like `builds/push/release/…`, is nil.
     init?(tag: String) {
-        let pattern = #"^v(\d+(?:\.\d+)*)-build\.(\d+)$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)),
-              let marketingRange = Range(match.range(at: 1), in: tag),
-              let buildRange = Range(match.range(at: 2), in: tag),
-              let build = Int(tag[buildRange])
-        else { return nil }
-        self.init(shortVersion: String(tag[marketingRange]), build: String(build))
+        guard tag.hasPrefix("v") else { return nil }
+        let parts = tag.dropFirst().components(separatedBy: "-build.")
+        guard parts.count == 2 else { return nil }
+        self.init(shortVersion: parts[0], build: parts[1])
     }
 
     /// From `CFBundleShortVersionString` (`0.2.0`) and `CFBundleVersion` (`9`).
     init?(shortVersion: String, build: String) {
         let parts = shortVersion.split(separator: ".", omittingEmptySubsequences: false)
-        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isASCIIDigit) }) else { return nil }
-        let numbers = parts.compactMap { Int($0) }
-        guard numbers.count == parts.count, build.allSatisfy(\.isASCIIDigit), let buildNumber = Int(build) else { return nil }
-        self.init(marketing: numbers, build: buildNumber)
+        let marketing = parts.compactMap(Self.number)
+        guard marketing.count == parts.count, let build = Self.number(build) else { return nil }
+        self.init(marketing: marketing, build: build)
+    }
+
+    /// A non-empty run of ASCII digits that fits in an `Int`.
+    private static func number<S: StringProtocol>(_ text: S) -> Int? {
+        guard !text.isEmpty, text.allSatisfy(\.isASCIIDigit) else { return nil }
+        return Int(text)
     }
 
     /// The running app's version, from its Info.plist values.
@@ -51,11 +51,6 @@ struct ReleaseVersion: Comparable, CustomStringConvertible {
 
     /// `0.2.0 (build 9)`, for people.
     var display: String { "\(marketingString) (build \(build))" }
-
-    /// `v0.2.0-build.9`.
-    var tag: String { "v\(marketingString)-build.\(build)" }
-
-    var description: String { display }
 
     /// Marketing versions compare part by part, with missing parts as zero (1.0 == 1.0.0, 0.10 > 0.9).
     /// Within an equal marketing version the build number decides.

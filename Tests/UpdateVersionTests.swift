@@ -27,13 +27,12 @@ enum UpdateVersionTests {
         precondition(parsed.marketing == [0, 1, 0] && parsed.build == 1)
         precondition(version("v2-build.30").marketing == [2])
         precondition(version("v1.2.3.4-build.0").marketing == [1, 2, 3, 4])
-        precondition(version("v0.2.0-build.9").tag == "v0.2.0-build.9")
         precondition(version("v0.2.0-build.9").display == "0.2.0 (build 9)")
 
         for rejected in ["builds/push/release/98aed142129b", "v0.1.0", "vv0.1.0-build.1", "0.1.0-build.1",
                          "v0.1.0-build.", "v0.1.0-build.x", "v0.2.0-beta-build.3", "v0..1-build.1", "v0.1.0-build.1 ",
                          "v.1-build.1", "v1.-build.1", "v-build.1", "v0.1.0-build.99999999999999999999999",
-                         "v٣.0-build.1", ""] {
+                         "v٣.0-build.1", "v1-build.2-build.3", "v0.1.0-build.+1", ""] {
             precondition(ReleaseVersion(tag: rejected) == nil, "\(rejected) should not parse")
         }
     }
@@ -126,7 +125,7 @@ enum UpdateVersionTests {
 
         // Skip This Version only hides it from automatic checks.
         precondition(GitHubRelease.decide(release: latest, current: older, skippedTag: "v0.2.0-build.9", kind: .automatic)
-                     == .skipped(same))
+                     == .skipped)
         precondition(GitHubRelease.decide(release: latest, current: older, skippedTag: "v0.2.0-build.9", kind: .manual)
                      == .available(latest, same))
         // A skip of an older tag does not hide a newer one.

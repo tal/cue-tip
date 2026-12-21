@@ -64,6 +64,34 @@ struct UpdateChecker {
         }
     }
 
+    /// The zip's SHA-256: GitHub's `digest` when the API gave one, else the hash in the release's `.sha256` asset,
+    /// fetched with this session and redirected only to GitHub's hosts.
+    func expectedSHA256(of asset: GitHubRelease.Asset, in release: GitHubRelease) async throws -> String {
+        if let digest = asset.expectedSHA256() { return digest }
+        guard let file = release.checksumAsset(), file.size <= GitHubRelease.maxChecksumBytes,
+              GitHubRelease.isAllowedDownloadHost(file.browserDownloadURL) == .allowed
+        else { throw UpdateError.digestMismatch }
+        var request = URLRequest(url: file.browserDownloadURL)
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request, delegate: GitHubRedirectsOnly())
+        } catch {
+            try Task.checkCancellation()
+            throw UpdateError.network(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw UpdateError.network("checksum download answered \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
+        guard data.count <= GitHubRelease.maxChecksumBytes,
+              let hash = GitHubRelease.parseShasumFile(String(decoding: data, as: UTF8.self), expectedName: GitHubRelease.appAssetName)
+        else { throw UpdateError.digestMismatch }
+        return hash
+    }
+
     /// When GitHub says to try again: `Retry-After` seconds, else the `X-RateLimit-Reset` epoch, else an hour.
     /// Capped at a day so a bad header cannot switch checking off.
     static func backoff(_ response: HTTPURLResponse, now: Date) -> Date {
@@ -76,5 +104,14 @@ struct UpdateChecker {
             if date > now { return min(date, longest) }
         }
         return now.addingTimeInterval(defaultBackoff)
+    }
+}
+
+/// Follows a redirect only to GitHub's hosts. A refused redirect ends the request with the redirect response itself.
+private final class GitHubRedirectsOnly: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        let allowed = request.url.map(GitHubRelease.isAllowedDownloadHost) == .allowed
+        completionHandler(allowed ? request : nil)
     }
 }
