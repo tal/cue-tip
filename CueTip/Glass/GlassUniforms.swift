@@ -141,10 +141,34 @@ struct GlassFrameInput {
 /// Which way the switch-wipe blade is travelling. Raw values match GLASS_SWEEP_* in GlassShaderCommon.h.
 enum GlassSweepDirection: UInt32 { case rightward = 0, leftward = 1 }
 
-/// The switch wipe: a straight blade across the whole pane. x is in pane space (glass-view points, y-up).
+/// The switch wipe: a long blade across the whole pane, swinging about a pivot below it like a windscreen wiper.
+/// The angle is in radians from upright, positive toward +x (see GlassSweepGeometry).
 enum GlassSweep {
     case none
-    case blade(x: CGFloat, direction: GlassSweepDirection)
+    case blade(angle: CGFloat, direction: GlassSweepDirection)
+}
+
+/// Where the switch-wipe blade pivots, in pane space (glass-view points, y-up). Mirrors sweepPivot and
+/// sweepAngleOf in GlassShaderCommon.h.
+struct GlassSweepGeometry {
+    /// Pane heights below the pane's bottom edge. Must equal GLASS_SWEEP_PIVOT_DEPTH.
+    static let pivotDepth: CGFloat = 1.25
+
+    let pivot: CGPoint
+
+    init(pane: CGRect) {
+        pivot = CGPoint(x: pane.midX, y: pane.minY - Self.pivotDepth * pane.height)
+    }
+
+    /// Angle of a pane point seen from the pivot.
+    func angle(of point: CGPoint) -> CGFloat {
+        atan2(point.x - pivot.x, point.y - pivot.y)
+    }
+
+    /// The point `distance` from the pivot along the blade at `angle`.
+    func point(at angle: CGFloat, distance: CGFloat) -> CGPoint {
+        CGPoint(x: pivot.x + sin(angle) * distance, y: pivot.y + cos(angle) * distance)
+    }
 }
 
 /// What the reading pane hands the glass every frame. All geometry is in glass-view coordinates:
@@ -182,7 +206,7 @@ struct MaskUniforms {
     var shiftY: Float = 0
     var wiperX: Float = 0
     var lineStartX: Float = 0
-    var sweepX: Float = 0
+    var sweepAngle: Float = 0
     var brushMode: UInt32 = GlassFeature.off.shaderValue
     var wiperMode: UInt32 = GlassFeature.off.shaderValue
     var sweepMode: UInt32 = GlassFeature.off.shaderValue
@@ -192,7 +216,7 @@ struct MaskUniforms {
     var waterMode: UInt32 = GlassWater.off.rawValue
     var dripClock: Float = 0
     var wetness: Float = 0
-    var sweepPrevX: Float = 0
+    var sweepPrevAngle: Float = 0
     var sweepDirection: UInt32 = GlassSweepDirection.rightward.rawValue
     var _pad2: UInt32 = 0
 }
@@ -216,7 +240,7 @@ struct GlassUniforms {
     var beadDarkness: Float = 0.8
     var runningDropFrequency: Float = 0
     var wiperX: Float = 0
-    var sweepX: Float = 0
+    var sweepAngle: Float = 0
     var motionMode: UInt32 = GlassMotion.animated.rawValue
     var transparencyMode: UInt32 = GlassTransparency.glass.rawValue
     var wordMode: UInt32 = GlassFeature.off.shaderValue

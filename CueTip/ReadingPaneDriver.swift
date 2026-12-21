@@ -60,15 +60,16 @@ private final class SwitchWipeSnapshotView: NSImageView {
 /// superview and frame, just above it); the incoming text is the live text view, hidden or revealed by a horizontal
 /// mask on the clip view's layer. The scroll view's own layer keeps its top/bottom fade mask: the clip view's layer is
 /// a sublayer of it, so the two masks compose instead of replacing each other. The snapshot has the same fade baked in.
-/// Both masks are horizontal gradients, which a flipped layer does not mirror.
+/// Both masks are wedges about the blade's pivot below the pane (GlassSweepGeometry), built in each view's own
+/// coordinates, which its backing layer shares.
 @MainActor
 private final class SwitchWipeCurtain {
     enum Cover { case covered, unavailable }
 
     private let scrollView: ReadingScrollView
     private var snapshot: SwitchWipeSnapshotView?
-    private let snapshotMask = SwitchWipeCurtain.makeMask()
-    private let textMask = SwitchWipeCurtain.makeMask()
+    private let snapshotMask = CAShapeLayer()
+    private let textMask = CAShapeLayer()
 
     init(scrollView: ReadingScrollView) {
         self.scrollView = scrollView
@@ -91,20 +92,20 @@ private final class SwitchWipeCurtain {
     }
 
     /// Pass 1: the old text survives right of the blade, the new text is hidden.
-    func takeOff(fadingInOver span: ClosedRange<CGFloat>, paneView: NSView) {
+    func takeOff(bladeAngle: CGFloat, geometry: GlassSweepGeometry, paneView: NSView) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let snapshot { reveal(snapshot, with: snapshotMask, fadingInOver: span, paneView: paneView) }
+        if let snapshot { reveal(snapshot, with: snapshotMask, rightOf: bladeAngle, geometry: geometry, paneView: paneView) }
         hideText()
         CATransaction.commit()
     }
 
     /// Pass 2: the snapshot is gone and the new text shows right of the blade.
-    func putOn(fadingInOver span: ClosedRange<CGFloat>, paneView: NSView) {
+    func putOn(bladeAngle: CGFloat, geometry: GlassSweepGeometry, paneView: NSView) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         removeSnapshot()
-        reveal(clipView, with: textMask, fadingInOver: span, paneView: paneView)
+        reveal(clipView, with: textMask, rightOf: bladeAngle, geometry: geometry, paneView: paneView)
         CATransaction.commit()
     }
 
@@ -125,36 +126,45 @@ private final class SwitchWipeCurtain {
         guard let layer = clip.layer else { return }
         if layer.mask !== textMask { layer.mask = textMask }
         textMask.frame = layer.bounds
-        textMask.locations = [1, 1]
+        textMask.path = nil
     }
 
-    /// Opaque right of the span, clear left of it, a soft ramp across it. The span is in pane x.
-    private func reveal(_ view: NSView, with mask: CAGradientLayer, fadingInOver span: ClosedRange<CGFloat>, paneView: NSView) {
+    /// Opaque on the blade's right (angles past bladeAngle about the pivot), clear on its left.
+    private func reveal(_ view: NSView, with mask: CAShapeLayer, rightOf bladeAngle: CGFloat, geometry: GlassSweepGeometry,
+                        paneView: NSView) {
         if view.layer == nil { view.wantsLayer = true }
         guard let layer = view.layer else { return }
         if layer.mask !== mask { layer.mask = mask }
         mask.frame = layer.bounds
-        let width = max(view.bounds.width, 1)
-        func fraction(_ paneX: CGFloat) -> NSNumber {
-            let x = view.convert(NSPoint(x: paneX, y: 0), from: paneView).x
-            return NSNumber(value: Double(min(max((x - view.bounds.minX) / width, 0), 1)))
+        // Out to well past the pane's far corners, round to past its right edge.
+        let pane = paneView.bounds
+        let corners = [CGPoint(x: pane.minX, y: pane.maxY), CGPoint(x: pane.maxX, y: pane.maxY),
+                       CGPoint(x: pane.minX, y: pane.minY), CGPoint(x: pane.maxX, y: pane.minY)]
+        let reach = 1.5 * corners.map { hypot($0.x - geometry.pivot.x, $0.y - geometry.pivot.y) }.max()!
+        let endAngle = corners.map(geometry.angle(of:)).max()! + 0.2
+        guard bladeAngle < endAngle else {
+            mask.path = nil
+            return
         }
-        mask.locations = [fraction(span.lowerBound), fraction(span.upperBound)]
+        func local(_ panePoint: CGPoint) -> CGPoint {
+            let p = view.convert(panePoint, from: paneView)
+            return CGPoint(x: p.x - view.bounds.minX, y: p.y - view.bounds.minY)
+        }
+        let path = CGMutablePath()
+        path.move(to: local(geometry.pivot))
+        let steps = 24
+        for i in 0...steps {
+            let angle = bladeAngle + (endAngle - bladeAngle) * CGFloat(i) / CGFloat(steps)
+            path.addLine(to: local(geometry.point(at: angle, distance: reach)))
+        }
+        path.closeSubpath()
+        mask.path = path
     }
 
     private func removeSnapshot() {
         snapshot?.layer?.mask = nil
         snapshot?.removeFromSuperview()
         snapshot = nil
-    }
-
-    private static func makeMask() -> CAGradientLayer {
-        let mask = CAGradientLayer()
-        mask.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
-        mask.startPoint = CGPoint(x: 0, y: 0.5)
-        mask.endPoint = CGPoint(x: 1, y: 0.5)
-        mask.locations = [0, 0]
-        return mask
     }
 
     /// The scroll view as drawn, with its top/bottom fade baked in (cacheDisplay draws the views, not the layer tree,
@@ -192,8 +202,8 @@ final class ReadingPaneDriver {
     private enum AutoFollow { case following, pausedUntil(CFTimeInterval) }
     private enum ScrollSync { case ease, snapToNextTarget }
     private enum TickSource { case glass, fallback }
-    /// The switch wipe when new text arrives: a full-pane blade sweeps left to right taking the old text off, then
-    /// right to left putting the new text on. The new text is loaded at once (word indices always match playback);
+    /// The switch wipe when new text arrives: a full-pane blade swings in an arc, like a windscreen wiper pivoted below
+    /// the pane, left to right taking the old text off, then right to left putting the new text on. The new text is loaded at once (word indices always match playback);
     /// the old text is a snapshot shown during the first pass. Each pass carries its start time.
     private enum SwitchWipe: Equatable {
         case idle
@@ -228,10 +238,8 @@ final class ReadingPaneDriver {
     private static let shadowSteps = 3
     /// Each of the switch wipe's two passes.
     private static let switchWipePassDuration: CFTimeInterval = 0.55
-    /// How far past the pane's edges the switch-wipe blade starts and ends.
+    /// How far past the pane's bottom corners, along its arc, the switch-wipe blade starts and ends.
     private static let switchWipeOvershoot: CGFloat = 14
-    /// The soft edge of the text masks next to the switch-wipe blade.
-    private static let switchWipeEdge: CGFloat = 6
 
     private let playback: PlaybackController
     private let settingsStore: GlassSettingsStore
@@ -464,10 +472,14 @@ final class ReadingPaneDriver {
             endSwitchWipe()
             return nil
         }
+        // Angles about the pivot where the blade is just off the glass: the bottom corners are the widest it reaches.
         let pane = paneView.bounds
-        let leftmost = pane.minX - Self.switchWipeOvershoot
-        let rightmost = pane.maxX + Self.switchWipeOvershoot
-        let edge = Self.switchWipeEdge
+        let geometry = GlassSweepGeometry(pane: pane)
+        let bottomRight = CGPoint(x: pane.maxX, y: pane.minY)
+        let swing = geometry.angle(of: bottomRight)
+            + Self.switchWipeOvershoot / max(hypot(bottomRight.x - geometry.pivot.x, bottomRight.y - geometry.pivot.y), 1)
+        let leftmost = -swing
+        let rightmost = swing
         switch switchWipe {
         case .idle:
             return nil
@@ -476,23 +488,23 @@ final class ReadingPaneDriver {
             if t >= 1 {
                 // Reached the right edge: the old text is gone; the blade turns back next frame.
                 switchWipe = .puttingOn(start: now)
-                curtain.putOn(fadingInOver: (rightmost + edge)...(rightmost + 2 * edge), paneView: paneView)
-                return .blade(x: rightmost, direction: .rightward)
+                curtain.putOn(bladeAngle: rightmost, geometry: geometry, paneView: paneView)
+                return .blade(angle: rightmost, direction: .rightward)
             }
-            let x = leftmost + (rightmost - leftmost) * Self.easeInOut(t)
-            // Like the mockup's applySweepMask: the old text ramps in just behind the blade.
-            curtain.takeOff(fadingInOver: (x - edge)...x, paneView: paneView)
-            return .blade(x: x, direction: .rightward)
+            let angle = leftmost + (rightmost - leftmost) * Self.easeInOut(t)
+            // The old text survives only ahead of the blade.
+            curtain.takeOff(bladeAngle: angle, geometry: geometry, paneView: paneView)
+            return .blade(angle: angle, direction: .rightward)
         case .puttingOn(let start):
             let t = (now - start) / Self.switchWipePassDuration
             if t >= 1 {
                 endSwitchWipe()
-                return .blade(x: leftmost, direction: .leftward)
+                return .blade(angle: leftmost, direction: .leftward)
             }
-            let x = rightmost + (leftmost - rightmost) * Self.easeInOut(t)
-            // The new text ramps in just behind the blade, which is its right side on the way back.
-            curtain.putOn(fadingInOver: x...(x + edge), paneView: paneView)
-            return .blade(x: x, direction: .leftward)
+            let angle = rightmost + (leftmost - rightmost) * Self.easeInOut(t)
+            // The new text shows behind the blade, which is its right side on the way back.
+            curtain.putOn(bladeAngle: angle, geometry: geometry, paneView: paneView)
+            return .blade(angle: angle, direction: .leftward)
         }
     }
 

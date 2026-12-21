@@ -50,7 +50,7 @@
 // * Wiper. The mockup's arced edge with a glowing ridge is replaced by a squeegee on a long arm (wiperSpace): a thin
 //   rubber lip pushing a roll of water that swallows the beads it reaches and grows along the line, shaded like a
 //   bead. What slips past it (streaks, water off the blade's ends, drips) is the mask's g channel, shaded by its slope.
-// * Switch wipe (sweepMode): a straight full-pane blade (rubber, ridge of pushed water ahead, wet sheen behind), drawn
+// * Switch wipe (sweepMode): a long blade swinging in an arc about a pivot below the pane (sweepPivot) (rubber, ridge of pushed water ahead, wet sheen behind), drawn
 //   in the affine model; the mask clears the glass it crossed.
 // ---------------------------------------------------------------------------------------
 
@@ -280,7 +280,9 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     // switch wipe blade: ridge and spray ahead, dark rubber with a highlight, wet sheen behind
     if (u.sweepMode == GLASS_FEATURE_ON) {
         float dir = u.sweepDirection == GLASS_SWEEP_LEFT ? -1.0 : 1.0;
-        float ahead = (q.x - u.sweepX) * dir;
+        // distance ahead of the blade along its arc, in points
+        float2 pivot = sweepPivot(paneW, paneH);
+        float ahead = (sweepAngleOf(q, pivot) - u.sweepAngle) * length(q - pivot) * dir;
         float lit = 1.0 - smoked;
         // squared by multiplying: fast-math pow is undefined (NaN) for the negative bases behind the blade
         float dRidge = (ahead - 6.0) / 3.0;

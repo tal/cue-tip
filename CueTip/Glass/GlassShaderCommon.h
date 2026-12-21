@@ -27,6 +27,9 @@ using namespace metal;
 #define GLASS_WATER_DEPOSIT        2u
 #define GLASS_SWEEP_RIGHT          0u
 #define GLASS_SWEEP_LEFT           1u
+// The switch wipe's blade swings on an arm pivoted this many pane heights below the pane's bottom edge, centred.
+// Must equal GlassSweepGeometry.pivotDepth in GlassUniforms.swift.
+#define GLASS_SWEEP_PIVOT_DEPTH    1.25f
 
 // 112 bytes, stride 112, alignment 16
 struct MaskUniforms {
@@ -39,7 +42,7 @@ struct MaskUniforms {
     float  shiftY;         // 48  whole points the text moved up this frame (0 without a reading provider)
     float  wiperX;         // 52  wiper blade centre x, pane space
     float  lineStartX;     // 56  left edge of the wiped band, pane space
-    float  sweepX;         // 60  switch wipe: full-pane blade x this frame, pane space
+    float  sweepAngle;     // 60  switch wipe: blade angle this frame, radians from upright, + toward +x (sweepPivot)
     uint   brushMode;      // 64  GLASS_FEATURE_*
     uint   wiperMode;      // 68  GLASS_FEATURE_* (ON while a current line is supplied)
     uint   sweepMode;      // 72  GLASS_FEATURE_* (ON while the switch-wipe blade is on screen)
@@ -50,7 +53,7 @@ struct MaskUniforms {
                            //     SETTLE lets it run and dry; DEPOSIT also lets the moving blade leave more
     float  dripClock;      // 92  seconds, the glass clock wrapped to GlassMetrics.dripClockPeriod; moves the drips
     float  wetness;        // 96  0…1, how wet the glass is (rain and condensation); scales the water the blade moves
-    float  sweepPrevX;     // 100 sweepX of the previous frame; equals sweepX on the first frame of a pass
+    float  sweepPrevAngle; // 100 sweepAngle of the previous frame; equals sweepAngle on the first frame of a pass
     uint   sweepDirection; // 104 GLASS_SWEEP_*
     uint   _pad2;          // 108
 };
@@ -75,7 +78,7 @@ struct GlassUniforms {
     float  beadDarkness;          //  96  .4…1, default .80: brightness multiplier of what a bead shows (mockup .80)
     float  runningDropFrequency;  // 100  0…1, default .5: replaces the .5 in `h11(..) < uRain*.5`
     float  wiperX;                // 104  wiper blade centre x, pane space
-    float  sweepX;                // 108  switch wipe: blade x, pane space
+    float  sweepAngle;            // 108  switch wipe: blade angle, radians (see sweepPivot)
     uint   motionMode;            // 112  GLASS_MOTION_*
     uint   transparencyMode;      // 116  GLASS_TRANSPARENCY_*
     uint   wordMode;              // 120  GLASS_FEATURE_*: glow behind the current word
@@ -167,6 +170,17 @@ static inline float vnoise(float2 p) {
 #define WIPER_MARGIN 7.0
 
 // Half the blade's length: the line, the margin, and the bow.
+// Switch wipe: the blade is a ray from this pivot, centred below the pane, at sweepAngle from upright.
+static inline float2 sweepPivot(float paneWidth, float paneHeight) {
+    return float2(paneWidth * 0.5, -GLASS_SWEEP_PIVOT_DEPTH * paneHeight);
+}
+
+// Angle of q seen from the pivot, radians from upright, + toward +x. Comparable with sweepAngle.
+static inline float sweepAngleOf(float2 q, float2 pivot) {
+    float2 r = q - pivot;
+    return atan2(r.x, r.y);
+}
+
 static inline float wiperHalfLength(float4 lineRect, float arc) {
     return lineRect.w * 0.5 + WIPER_MARGIN + arc * 0.5;
 }

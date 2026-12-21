@@ -7,7 +7,7 @@
 //      bead of water along both ends of the blade, some of which runs down.
 // Each frame the kernel reads the previous mask (ping-pong), lets it re-bead (linear decay over
 // rebeadSeconds) and dry, then stamps in the line wiper (when a line is supplied) and the finger brush.
-// The switch wipe (sweepMode) clears the whole column of glass the full-pane blade crossed this frame.
+// The switch wipe (sweepMode) clears the wedge of glass its arcing full-pane blade crossed this frame.
 //
 // Row convention: Metal row 0 is the TOP of the texture. Pane space is y-up, so
 // texel (gid.x, gid.y) covers the pane point q = (gid.x + .5, maskHeight - gid.y - .5).
@@ -107,9 +107,13 @@ kernel void wipeMaskUpdate(texture2d<float, access::read>  prevMask [[texture(0)
 
     // 6. Switch wipe: a full-pane blade, either direction. Clears the glass it crossed this frame.
     if (u.sweepMode == GLASS_FEATURE_ON) {
-        float lo = min(u.sweepPrevX, u.sweepX) - 1.0;
-        float hi = max(u.sweepPrevX, u.sweepX) + 1.0;
-        if (q.x >= lo && q.x <= hi) {
+        // A wedge about the pivot, padded by a point of arc either side.
+        float2 pivot = sweepPivot(u.maskWidth, u.maskHeight);
+        float pad = 1.0 / max(length(q - pivot), 1.0);
+        float a = sweepAngleOf(q, pivot);
+        float lo = min(u.sweepPrevAngle, u.sweepAngle) - pad;
+        float hi = max(u.sweepPrevAngle, u.sweepAngle) + pad;
+        if (a >= lo && a <= hi) {
             m = 1.0;
             water = 0.0;
         }
