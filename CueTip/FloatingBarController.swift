@@ -95,15 +95,30 @@ private final class PaneChromeView: NSView {
     }
 }
 
+/// An icon button whose layout edges are its glyph's, so a corner inset measures to the visible icon, while its click
+/// target keeps `hitPadding` more on every side.
+private final class IconButton: NSButton {
+    private static let hitPadding: CGFloat = 6
+
+    override var alignmentRectInsets: NSEdgeInsets {
+        let pad = Self.hitPadding
+        return NSEdgeInsets(top: pad, left: pad, bottom: pad, right: pad)
+    }
+
+    override var intrinsicContentSize: NSSize { image?.size ?? super.intrinsicContentSize }
+}
+
 /// "voices-in-my-head": the rainglass reading pane (spoken text over rainy glass, driven by ReadingPaneDriver), plus
-/// the speech model, transport, speed and voice controls.
+/// play/pause, speed and close controls.
 @MainActor
 final class FloatingBarController: NSObject, NSWindowDelegate {
     private static let originDefaultsKey = "floatingBarOrigin"
     private static let panelSize = NSSize(width: 660, height: 300)
-    private static let outerInset: CGFloat = 18
+    /// Sizes the collapsed pill around the grip bar; see `collapsedSize`.
+    private static let pillInset: CGFloat = 18
     private static let headerHeight = GlassMetrics.gripHitHeight
-    private static let barHeight: CGFloat = 30
+    /// The visible inset of the corner items (name, close, play/pause, faster) and of the text's sides.
+    private static let cornerInset: CGFloat = 10
     private static let rowSpacing: CGFloat = 4
     private static let defaultTopInset: CGFloat = 80
     private static let messageLifetime: TimeInterval = 4
@@ -128,13 +143,16 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private enum ResizeAnimation { case animated(TimeInterval, CAMediaTimingFunctionName), immediate }
     private enum HorizontalAnchor { case left, center, right }
 
-    /// The collapsed pane is a pill around just the grip bar, with half the open pane's padding around the bar: the
-    /// open pane pads it by half the grip's hit area plus `outerInset`.
+    /// The collapsed pane is a pill around just the grip bar: half the grip's hit area plus `pillInset`, on top of the
+    /// bar. The open pane's top padding then follows the pill's (`gripTopInset`).
     private static let collapsedSize = NSSize(
-        width: (GlassMetrics.gripBarSize.width + GlassMetrics.gripHitWidth) / 2 + outerInset,
-        height: (GlassMetrics.gripBarSize.height + GlassMetrics.gripHitHeight) / 2 + outerInset
+        width: (GlassMetrics.gripBarSize.width + GlassMetrics.gripHitWidth) / 2 + pillInset,
+        height: (GlassMetrics.gripBarSize.height + GlassMetrics.gripHitHeight) / 2 + pillInset
     )
     private static let collapsedCornerRadius = collapsedSize.height / 2
+    /// The grip's distance from the top edge, open or collapsed: the open pane's top padding matches the pill's, and
+    /// the grip stays put while the pane folds.
+    private static let gripTopInset = (collapsedSize.height - GlassMetrics.gripHitHeight) / 2
     private static let expandedMask = roundedMask(radius: GlassMetrics.cornerRadius)
     private static let collapsedMask = roundedMask(radius: collapsedCornerRadius)
     private static let collapseAnimationDuration: TimeInterval = 0.2
@@ -157,14 +175,11 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private let textView = NSTextView(usingTextLayoutManager: false)
     private let textScroll = ReadingScrollView()
     private var reader: ReadingPaneDriver?
-    private let playPauseButton = NSButton()
-    private let skipButton = NSButton()
-    private let stopButton = NSButton()
-    private let slowerButton = NSButton()
-    private let fasterButton = NSButton()
+    private let playPauseButton = IconButton()
+    private let slowerButton = IconButton()
+    private let fasterButton = IconButton()
+    private let closeButton = IconButton()
     private let speechFallbackTag = NSTextField(labelWithString: "")
-    private let modelPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let voicePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let rateLabel = NSTextField(labelWithString: "1×")
 
     private(set) var visibility: FloatingBarVisibility = .hidden
@@ -181,7 +196,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private var resizeGeneration = 0
     private var collapseTask: Task<Void, Never>?
     private let chrome = PaneChromeView()
-    /// The strip above the text: name, grip and model. A double-click there collapses the pane.
+    /// The strip above the text: name, grip and close button. A double-click there collapses the pane.
     private let headerGuide = NSLayoutGuide()
 
     init(playback: PlaybackController, store: QueueStore) {
@@ -244,11 +259,18 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Shows the pane, or dismisses it: hiding it this way also stops reading.
     func toggle() {
         switch visibility {
         case .hidden: show(reason: .hotkey)
-        case .visible: hide()
+        case .visible: dismiss()
         }
+    }
+
+    /// The user hid the pane (the toggle or its close button): reading stops too. The failure auto-hide calls `hide()`.
+    private func dismiss() {
+        playback.stop()
+        hide()
     }
 
     func hide() {
@@ -306,7 +328,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         case .rateChanged:
             refreshRate()
         case .voiceChanged:
-            refreshVoice()
+            break // The pane shows no voice or model; Settings does.
         case .fallbackChanged:
             refreshHeader()
             refreshStatus()
@@ -335,7 +357,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     // MARK: Collapse to the header strip
 
     /// A double-click on the header strip (or anywhere on the collapsed pane) folds the pane up to its grip bar or
-    /// opens it again. The model pop-up in the strip keeps its own clicks.
+    /// opens it again.
     private func handleDoubleClick(_ event: NSEvent) -> Bool {
         if paneSize == .expanded {
             guard headerGuide.frame.contains(chrome.convert(event.locationInWindow, from: nil)) else { return false }
@@ -430,12 +452,9 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         case .expanded:
             effect?.layer?.cornerRadius = GlassMetrics.cornerRadius
             effect?.maskImage = Self.expandedMask
-            glass.setGripTopInset(Self.outerInset)
         case .collapsed:
             effect?.layer?.cornerRadius = Self.collapsedCornerRadius
             effect?.maskImage = Self.collapsedMask
-            // The grip's hit area is taller than the pill, so it is centred on it rather than inset from the top.
-            glass.setGripTopInset((Self.collapsedSize.height - GlassMetrics.gripHitHeight) / 2)
         }
         chrome.isHidden = size == .collapsed
         panel.invalidateShadow()
@@ -520,35 +539,14 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     }
 
     private func refreshButtons() {
-        let isPlaying: Bool
-        let hasCurrent = playback.currentItemID != nil
+        let symbol: String
         switch playback.status {
-        case .playing: isPlaying = true
-        default: isPlaying = false
+        case .playing: symbol = "pause.fill"
+        case .idle, .loading, .paused, .failed: symbol = "play.fill"
         }
-        playPauseButton.image = Self.symbol(isPlaying ? "pause.fill" : "play.fill", "Play or pause")
+        playPauseButton.image = Self.symbol(symbol, "Play or pause")
         // From idle or failed, play replays the last item from its first word (a no-op if there is none).
-        switch playback.status {
-        case .loading: playPauseButton.isEnabled = false
-        case .idle, .playing, .paused, .failed: playPauseButton.isEnabled = true
-        }
-        skipButton.isEnabled = hasCurrent
-        stopButton.isEnabled = hasCurrent
-        refreshPickerAvailability()
-    }
-
-    /// An item keeps the voice it started with, paused or not, so a pick would seem to do nothing until the next one.
-    private func refreshPickerAvailability() {
-        for popUp in [modelPopUp, voicePopUp] {
-            switch playback.status {
-            case .idle, .failed:
-                popUp.isEnabled = true
-                popUp.toolTip = nil
-            case .loading, .playing, .paused:
-                popUp.isEnabled = false
-                popUp.toolTip = "Stop reading to change the model or voice."
-            }
-        }
+        if case .loading = playback.status { playPauseButton.isEnabled = false } else { playPauseButton.isEnabled = true }
     }
 
     private func refreshRate() {
@@ -575,59 +573,9 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     // MARK: Actions
 
     @objc private func playPauseClicked(_ sender: Any?) { playback.togglePlayPause() }
-    @objc private func skipClicked(_ sender: Any?) { playback.skip() }
-    @objc private func stopClicked(_ sender: Any?) { playback.stop() }
     @objc private func slowerClicked(_ sender: Any?) { playback.rate -= PlaybackController.rateStep }
     @objc private func fasterClicked(_ sender: Any?) { playback.rate += PlaybackController.rateStep }
-
-    @objc private func voicePicked(_ sender: Any?) {
-        // An item of the submenu sends this itself, and never becomes the pop-up's selected item.
-        let item = sender as? NSMenuItem ?? voicePopUp.selectedItem
-        if let voice = item?.representedObject as? SpeechVoice { playback.selectVoice(voice) }
-    }
-
-    @objc private func modelPicked(_ sender: Any?) {
-        if let model = modelPopUp.selectedItem?.representedObject as? SpeechModel { playback.selectModel(model) }
-    }
-
-    private func refreshVoice() {
-        let current = playback.voice
-        Self.fill(modelPopUp, with: SpeechModel.allCases, selecting: current.model, title: \.displayName)
-        let voices = current.pickerVoices
-        // A pop-up can only show an item of its own menu, so the current voice is always listed there.
-        Self.fill(voicePopUp, with: voices.filter { $0.placement == .top || $0 == current }, selecting: current,
-                  title: \.displayName)
-        addOtherVoices(voices.filter { $0.placement == .submenu }, current: current)
-    }
-
-    private func addOtherVoices(_ voices: [SpeechVoice], current: SpeechVoice) {
-        guard !voices.isEmpty else { return }
-        let submenu = NSMenu()
-        for voice in voices {
-            let item = NSMenuItem(title: voice.displayName, action: #selector(voicePicked), keyEquivalent: "")
-            item.target = self
-            item.representedObject = voice
-            item.state = voice == current ? .on : .off
-            submenu.addItem(item)
-        }
-        let parent = NSMenuItem(title: "Other Voices", action: nil, keyEquivalent: "")
-        parent.submenu = submenu
-        voicePopUp.menu?.addItem(.separator())
-        voicePopUp.menu?.addItem(parent)
-    }
-
-    /// Items are added through the menu: `addItem(withTitle:)` would drop an earlier item with the same title.
-    private static func fill<Choice: Equatable>(
-        _ popUp: NSPopUpButton, with choices: [Choice], selecting selection: Choice, title: (Choice) -> String
-    ) {
-        popUp.removeAllItems()
-        for choice in choices {
-            let item = NSMenuItem(title: title(choice), action: nil, keyEquivalent: "")
-            item.representedObject = choice
-            popUp.menu?.addItem(item)
-        }
-        popUp.selectItem(at: choices.firstIndex(of: selection) ?? 0)
-    }
+    @objc private func closeClicked(_ sender: Any?) { dismiss() }
 
     // MARK: Panel construction
 
@@ -708,39 +656,33 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
         configure(playPauseButton, symbol: "play.fill", description: "Play or pause", action: #selector(playPauseClicked))
-        configure(skipButton, symbol: "forward.end.fill", description: "Skip and mark played", action: #selector(skipClicked))
-        configure(stopButton, symbol: "stop.fill", description: "Stop", action: #selector(stopClicked))
         configure(slowerButton, symbol: "minus", description: "Slower", action: #selector(slowerClicked))
         configure(fasterButton, symbol: "plus", description: "Faster", action: #selector(fasterClicked))
-
-        configure(modelPopUp, label: "Speech model", action: #selector(modelPicked))
-        configure(voicePopUp, label: "Voice", action: #selector(voicePicked))
-        // Names from a provider can be long.
-        voicePopUp.widthAnchor.constraint(lessThanOrEqualToConstant: 150).isActive = true
-        refreshVoice()
+        configure(closeButton, symbol: "xmark", description: "Hide reading pane", action: #selector(closeClicked))
+        closeButton.toolTip = "Hide"
+        closeButton.contentTintColor = .secondaryLabelColor
 
         let tagRow = NSStackView(views: [nameLabel, fallbackTag, speechFallbackTag])
         tagRow.orientation = .horizontal
         tagRow.spacing = 8
-        let controls = NSStackView(views: [playPauseButton, skipButton, stopButton, statusLabel, slowerButton, rateLabel, fasterButton, voicePopUp])
+        let controls = NSStackView(views: [playPauseButton, statusLabel, slowerButton, rateLabel, fasterButton])
         controls.orientation = .horizontal
         controls.distribution = .fill
-        controls.spacing = 6
-        controls.setCustomSpacing(12, after: stopButton)
+        controls.spacing = 10
+        controls.setCustomSpacing(12, after: playPauseButton)
         controls.setCustomSpacing(12, after: statusLabel)
-        controls.setCustomSpacing(10, after: fasterButton)
 
         tagRow.translatesAutoresizingMaskIntoConstraints = false
         controls.translatesAutoresizingMaskIntoConstraints = false
-        glass.install(in: effect, textBand: scroll, gripTopInset: Self.outerInset)
+        glass.install(in: effect, textBand: scroll, gripTopInset: Self.gripTopInset)
         // Fixed at the open size and kept on the grip, so the collapsing pane clips it rather than squeezing it.
         chrome.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(chrome)
         chrome.addSubview(scroll)
         chrome.addSubview(tagRow)
         chrome.addSubview(controls)
-        modelPopUp.translatesAutoresizingMaskIntoConstraints = false
-        chrome.addSubview(modelPopUp)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        chrome.addSubview(closeButton)
         let content = NSLayoutGuide()
         chrome.addLayoutGuide(content)
         chrome.addLayoutGuide(headerGuide)
@@ -749,10 +691,10 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             chrome.heightAnchor.constraint(equalToConstant: Self.panelSize.height),
             chrome.topAnchor.constraint(equalTo: effect.topAnchor),
             chrome.centerXAnchor.constraint(equalTo: effect.centerXAnchor),
-            content.leadingAnchor.constraint(equalTo: chrome.leadingAnchor, constant: Self.outerInset),
-            content.trailingAnchor.constraint(equalTo: chrome.trailingAnchor, constant: -Self.outerInset),
-            content.topAnchor.constraint(equalTo: chrome.topAnchor, constant: Self.outerInset),
-            content.bottomAnchor.constraint(equalTo: chrome.bottomAnchor, constant: -Self.outerInset),
+            content.leadingAnchor.constraint(equalTo: chrome.leadingAnchor, constant: Self.cornerInset),
+            content.trailingAnchor.constraint(equalTo: chrome.trailingAnchor, constant: -Self.cornerInset),
+            content.topAnchor.constraint(equalTo: chrome.topAnchor, constant: Self.gripTopInset),
+            content.bottomAnchor.constraint(equalTo: chrome.bottomAnchor, constant: -Self.cornerInset),
             headerGuide.leadingAnchor.constraint(equalTo: chrome.leadingAnchor),
             headerGuide.trailingAnchor.constraint(equalTo: chrome.trailingAnchor),
             headerGuide.topAnchor.constraint(equalTo: chrome.topAnchor),
@@ -764,15 +706,13 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             // Header sits in the strip above the text box, left of the drag grip.
             tagRow.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             tagRow.trailingAnchor.constraint(lessThanOrEqualTo: chrome.centerXAnchor, constant: -GlassMetrics.gripHitWidth / 2 - 8),
-            tagRow.centerYAnchor.constraint(equalTo: content.topAnchor, constant: Self.headerHeight / 2),
-            // The model selector sits above the text, right of the grip.
-            modelPopUp.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            modelPopUp.leadingAnchor.constraint(greaterThanOrEqualTo: chrome.centerXAnchor, constant: GlassMetrics.gripHitWidth / 2 + 8),
-            modelPopUp.centerYAnchor.constraint(equalTo: tagRow.centerYAnchor),
+            tagRow.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            // The close button ends the strip.
+            closeButton.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            closeButton.topAnchor.constraint(equalTo: chrome.topAnchor, constant: Self.cornerInset),
             controls.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             controls.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             controls.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            controls.heightAnchor.constraint(equalToConstant: Self.barHeight),
         ])
         applyLayout(for: .expanded)
     }
@@ -801,15 +741,6 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         return image
     }
 
-    private func configure(_ popUp: NSPopUpButton, label: String, action: Selector) {
-        popUp.controlSize = .small
-        popUp.font = .systemFont(ofSize: 11)
-        popUp.isBordered = false
-        popUp.setAccessibilityLabel(label)
-        popUp.target = self
-        popUp.action = action
-    }
-
     private func configure(_ button: NSButton, symbol: String, description: String, action: Selector) {
         button.image = Self.symbol(symbol, description)
         button.bezelStyle = .texturedRounded
@@ -818,7 +749,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         button.target = self
         button.action = action
         button.setContentHuggingPriority(.required, for: .horizontal)
-        button.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        button.setContentHuggingPriority(.required, for: .vertical)
     }
 
     // MARK: Flick to a corner

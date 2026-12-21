@@ -35,7 +35,6 @@ final class GlassController {
     private var wipe: WipeGesture = .idle
 
     private weak var effect: NSVisualEffectView?
-    private var gripTop: NSLayoutConstraint?
     var activity: Activity = .live {
         didSet { glassView?.animation = .running }
     }
@@ -74,10 +73,8 @@ final class GlassController {
         textBandView = textBand
 
         effect.addSubview(grip, positioned: .below, relativeTo: nil)
-        let gripTop = grip.topAnchor.constraint(equalTo: effect.topAnchor, constant: gripTopInset)
-        self.gripTop = gripTop
         NSLayoutConstraint.activate([
-            gripTop,
+            grip.topAnchor.constraint(equalTo: effect.topAnchor, constant: gripTopInset),
             grip.heightAnchor.constraint(equalToConstant: GlassMetrics.gripHitHeight),
             grip.widthAnchor.constraint(equalToConstant: GlassMetrics.gripHitWidth),
             grip.centerXAnchor.constraint(equalTo: effect.centerXAnchor),
@@ -91,11 +88,6 @@ final class GlassController {
             view.renderer.frameInputProvider = { [weak self] dt in self?.nextFrameInput(dt: dt) }
             glassView = view
         }
-    }
-
-    /// Distance from the top of the glass to the top of the grip's hit area.
-    func setGripTopInset(_ inset: CGFloat) {
-        gripTop?.constant = inset
     }
 
     func toggleTuningPanel() {
