@@ -62,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(appItem)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About cue-tip", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let checkForUpdates = appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        checkForUpdates.target = self
         appMenu.addItem(.separator())
         let settings = appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
@@ -82,4 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     @objc private func openSettings() { coordinator?.openSettings() }
+
+    @MainActor
+    @objc private func checkForUpdates() { coordinator?.checkForUpdates() }
 }

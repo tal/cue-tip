@@ -1,14 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// Speech, Playback and Key Bindings, as tabs the history window shows when its Settings button is on.
+/// Speech, Playback, Notifications, Key Bindings and Updates, as tabs the history window shows when its Settings button is on.
 @MainActor
 final class SettingsViewController: NSTabViewController {
     private static let paneDefaultsKey = "settings.selectedPane"
     private let keys = APIKeySettings()
     private let hotkeys: HotkeyManager
 
-    init(playback: PlaybackController, hotkeys: HotkeyManager, glass: GlassSettingsStore, showGlassTuning: @escaping () -> Void) {
+    init(playback: PlaybackController, hotkeys: HotkeyManager, glass: GlassSettingsStore, updates: UpdateController?,
+         showGlassTuning: @escaping () -> Void) {
         self.hotkeys = hotkeys
         super.init(nibName: nil, bundle: nil)
         tabStyle = .segmentedControlOnTop
@@ -18,6 +19,9 @@ final class SettingsViewController: NSTabViewController {
                 title: "Playback", icon: "play.circle")
         addPane(NSHostingController(rootView: NotificationSettingsView(glass: glass)), title: "Notifications", icon: "drop")
         addPane(NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys)), title: "Key Bindings", icon: "keyboard")
+        if let updates {
+            addPane(NSHostingController(rootView: UpdateSettingsView(updates: updates)), title: "Updates", icon: "arrow.down.circle")
+        }
         let lastPane = UserDefaults.standard.integer(forKey: Self.paneDefaultsKey)
         if tabViewItems.indices.contains(lastPane) { selectedTabViewItemIndex = lastPane }
     }
