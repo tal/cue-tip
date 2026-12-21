@@ -56,7 +56,8 @@ The floating bar shows the spoken text over the glass. The spoken line stays on 
 
 | Action | Result |
 |---|---|
-| Click a word | Re-synthesizes from that word and plays, from playing, paused or after the item finished |
+| Click the text while playing | Pauses. While the audio is still loading, a click does nothing |
+| Click a word when not playing | Re-synthesizes from that word and plays, from paused or after the item finished. A paused click that misses every word resumes |
 | Space | Play / pause. When nothing is playing, replays the last item from its first word |
 | Drag on the glass | Wipes the condensation |
 | Trackpad flick | Sends the pane to the screen corner in that direction: sideways anywhere, up/down outside the reading text |

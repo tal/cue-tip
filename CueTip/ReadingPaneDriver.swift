@@ -319,13 +319,28 @@ final class ReadingPaneDriver {
         tick(dt: dt, source: .glass)
     }
 
-    /// A click (not a drag) on the pane, in pane coordinates. A word seeks there and plays.
+    /// A click (not a drag) on the pane, in pane coordinates. While playing, any click on the text pauses, and
+    /// while loading it does nothing. Otherwise a word seeks there and plays, and a paused click that misses every word
+    /// resumes where it stopped.
     func click(at panePoint: NSPoint) {
         guard let paneView else { return }
         let box = scrollView.convert(scrollView.bounds, to: paneView)
         guard box.contains(panePoint) else { return }
+        switch playback.status {
+        case .playing:
+            playback.togglePlayPause()
+            return
+        case .loading:
+            // Like Space and the play/pause button: wait for the audio instead of seeking again.
+            return
+        case .paused, .idle, .failed:
+            break
+        }
         let point = textView.convert(panePoint, from: paneView)
-        guard let index = layout.wordIndex(at: point, padding: Self.hitPadding) else { return }
+        guard let index = layout.wordIndex(at: point, padding: Self.hitPadding) else {
+            if case .paused = playback.status { playback.togglePlayPause() }
+            return
+        }
         follow = .following
         playback.restart(fromUTF16Offset: layout.words[index].range.location)
     }
