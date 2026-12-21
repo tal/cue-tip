@@ -115,6 +115,9 @@ final class ResponseStackController {
     private var textCache: [UUID: TextCache] = [:]
     private var focusedID: UUID?
     private var hoveredID: UUID?
+    /// The card under the pointer, its × corner included. It never expires or gets pushed out of the stack while the
+    /// pointer stays on it; only the user's own click or × takes it away.
+    private var pointerCardID: UUID?
     /// A hover change waiting on its delay: expanding a tucked card (`target` set) or collapsing (`target` nil).
     private struct PendingHover {
         let target: UUID?
@@ -380,7 +383,8 @@ final class ResponseStackController {
         let recent = store.items.enumerated()
             .filter { pair in
                 let item = pair.element
-                guard item.id != current, !dismissed.contains(item.id), clock.elapsed(since: item.createdAt, now: now) < lifetime else { return false }
+                guard item.id != current, !dismissed.contains(item.id),
+                      item.id == pointerCardID || clock.elapsed(since: item.createdAt, now: now) < lifetime else { return false }
                 switch item.playState {
                 case .unplayed, .paused: return true
                 case .playing, .played: return false
@@ -390,15 +394,29 @@ final class ResponseStackController {
                 if a.element.createdAt != b.element.createdAt { return a.element.createdAt > b.element.createdAt }
                 return a.offset > b.offset
             }
+        let held = pointerCardID.flatMap { id in store.items.first { $0.id == id } }
+            .flatMap { item -> QueueItem? in
+                guard item.id != current, !dismissed.contains(item.id), cards[item.id] != nil, turns[item.id] != nil else { return nil }
+                switch item.playState {
+                case .unplayed, .paused: return item
+                case .playing, .played: return nil
+                }
+            }
         var counts: [String: Int] = [:]
         var waiting: [(item: QueueItem, turn: Turn)] = []
-        for (_, item) in recent {
+        for (_, item) in recent where item.id != held?.id {
             guard let turn = turns[item.id] else { continue }
             let project = turn.project.key
             guard counts[project, default: 0] < Self.maxCardsPerProject else { continue }
             counts[project, default: 0] += 1
             waiting.append((item, turn))
             if waiting.count == Self.maxCards { break }
+        }
+        if let held, let turn = turns[held.id] {
+            // The held card keeps its place; the newest-first order puts it where it already sits.
+            if waiting.count == Self.maxCards { waiting.removeLast() }
+            let index = waiting.firstIndex { $0.item.createdAt < held.createdAt } ?? waiting.count
+            waiting.insert((held, turn), at: index)
         }
         return waiting
     }
@@ -418,6 +436,7 @@ final class ResponseStackController {
         let ids = waiting.map { $0.item.id }
         let visible = Set(ids)
         if let hoveredID, !visible.contains(hoveredID) { self.hoveredID = nil }
+        if let pointerCardID, !visible.contains(pointerCardID) { self.pointerCardID = nil }
 
         for (id, card) in cards where !visible.contains(id) {
             if focusedID == id { resignFocus() }
@@ -443,7 +462,14 @@ final class ResponseStackController {
         arrivals.removeAll()
         order = ids
         layout(.animated)
-        scheduleExpiry(of: waiting.last?.item)
+        // Cards may have moved under a still pointer (one arrived or left): hold whichever card ends up under it, and
+        // sync again so the newly held card's expiry and the released card's are worked out afresh.
+        let settled = cardUnderPointer(atTargetFrames: NSEvent.mouseLocation)
+        if settled != pointerCardID {
+            pointerCardID = settled
+            scheduleSync()
+        }
+        scheduleExpiry(of: waiting.last { $0.item.id != pointerCardID }?.item)
 
         for text in announcements {
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
@@ -553,9 +579,25 @@ final class ResponseStackController {
         for (id, card) in cards {
             card.panel.ignoresMouseEvents = id != hit?.id
         }
+        if pointerCardID != hit?.id {
+            // Leaving a card lets it expire or yield its slot again.
+            let left = pointerCardID != nil
+            pointerCardID = hit?.id
+            if left { scheduleSync() }
+        }
         guard let hit, let card = cards[hit.id] else { return nil }
         if hit.id != expandedID, card.panel.cardView.dismissZoneContains(hit.local) { return nil }
         return hit.id
+    }
+
+    /// The card whose layout target holds `point`, so a card sliding in under a still pointer counts before it
+    /// arrives. The expanded card has first claim, as in `hoverTarget`.
+    private func cardUnderPointer(atTargetFrames point: NSPoint) -> UUID? {
+        let expandedID = focusedID ?? hoveredID
+        return ([expandedID].compactMap { $0 } + order).first { id in
+            guard let card = cards[id] else { return false }
+            return card.panel.visibleCardRect(inPanelFrame: card.targetFrame).contains(point)
+        }
     }
 
     private func cancelPendingHover() {

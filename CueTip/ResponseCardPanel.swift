@@ -128,11 +128,14 @@ final class ResponseCardPanel: NSPanel {
     }
 
     /// The card's rounded rect in screen coordinates, clipped to the panel (what the user can see and click).
-    var visibleCardRectOnScreen: NSRect {
+    var visibleCardRectOnScreen: NSRect { visibleCardRect(inPanelFrame: frame) }
+
+    /// Where the card would show on screen with the panel at `panelFrame`, e.g. where an animation is taking it.
+    func visibleCardRect(inPanelFrame panelFrame: NSRect) -> NSRect {
         let pad = Self.shadowPadding
-        let card = NSRect(x: frame.minX + pad.left, y: frame.maxY - pad.top - cardSize.height,
+        let card = NSRect(x: panelFrame.minX + pad.left, y: panelFrame.maxY - pad.top - cardSize.height,
                           width: cardSize.width, height: cardSize.height)
-        return card.intersection(frame)
+        return card.intersection(panelFrame)
     }
 
     /// Whether a screen point is on the visible card shape (not its shadow).
