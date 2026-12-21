@@ -6,3 +6,5 @@ xcuserdata/
 .swiftpm/
 .build/
 .env
+# Vendored third-party source is committed (a global `vendor/` ignore would hide it).
+!Vendor/

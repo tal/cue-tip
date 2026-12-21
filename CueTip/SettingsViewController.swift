@@ -155,6 +155,12 @@ private struct PlaybackSettingsView: View {
     @AppStorage(PlaybackController.rateDefaultsKey) private var rate = 1.0
     @AppStorage(AutoAdvance.defaultsKey) private var autoAdvance = AutoAdvance.defaultValue
     @AppStorage(PaneCollapse.defaultsKey) private var collapse = PaneCollapse.defaultValue
+    @AppStorage(MediaKeyControl.defaultsKey) private var mediaKeys = MediaKeyControl.defaultValue
+    @AppStorage(PauseOtherMedia.defaultsKey) private var pauseOther = PauseOtherMedia.defaultValue
+    @AppStorage(ResumeOtherMediaDelay.defaultsKey) private var resumeDelay = ResumeOtherMediaDelay.defaultValue
+
+    private enum AdapterAvailability { case bundled, missing }
+    private let adapter: AdapterAvailability = MediaRemoteAdapter.bundled == nil ? .missing : .bundled
 
     var body: some View {
         Form {
@@ -169,6 +175,34 @@ private struct PlaybackSettingsView: View {
                 Toggle(isOn: Binding(get: { autoAdvance == .on }, set: { playback.autoAdvance = $0 ? .on : .off })) {
                     Text("Auto-Advance to Next Response")
                     Text("Open the next waiting response when playback finishes.")
+                }
+            }
+            Section {
+                Toggle(isOn: Binding(get: { mediaKeys == .on }, set: { mediaKeys = $0 ? .on : .off })) {
+                    Text("Control with Media Keys")
+                    Text("The play/pause key pauses and resumes cue-tip while it reads.")
+                }
+                Toggle(isOn: Binding(get: { pauseOther == .on && adapter == .bundled },
+                                     set: { pauseOther = $0 ? .on : .off })) {
+                    Text("Pause Other Audio")
+                    Text("Music or video playing in another app pauses while cue-tip reads.")
+                }
+                .disabled(adapter == .missing)
+                Picker(selection: $resumeDelay) {
+                    ForEach(ResumeOtherMediaDelay.allCases, id: \.self) { delay in
+                        Text(delay.displayName).tag(delay)
+                    }
+                } label: {
+                    Text("Resume Other Audio")
+                    Text("Only audio that cue-tip paused, and only if it is still paused.")
+                }
+                .disabled(pauseOther == .off || adapter == .missing)
+            } header: {
+                Text("Media Keys and Other Audio")
+            } footer: {
+                if adapter == .missing {
+                    Text("Other audio can't be paused: this build is missing its media adapter.")
+                        .settingsFooter()
                 }
             }
             Section {

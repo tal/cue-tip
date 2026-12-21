@@ -8,6 +8,8 @@ final class AppCoordinator {
     let bar: FloatingBarController
 
     private let socketServer: SocketServer
+    /// Media keys while reading, and pausing and resuming other apps' audio.
+    private let media: MediaSessionController
     private(set) lazy var hotkeys = HotkeyManager { [weak self] action in self?.handle(action) }
     private var statusItem: StatusItemController?
     /// Made the first time it is opened.
@@ -34,6 +36,7 @@ final class AppCoordinator {
         self.store = store
         self.rewrites = RewriteService(store: store)
         self.playback = PlaybackController(store: store)
+        self.media = MediaSessionController(playback: playback, store: store)
         self.bar = FloatingBarController(playback: playback, store: store)
         self.socketServer = SocketServer()
     }
@@ -56,6 +59,8 @@ final class AppCoordinator {
         }
 
         hotkeys.registerBindings()
+        // After the hand-off check, so an instance that quits early never claims Now Playing.
+        media.start(onTogglePlayPause: { [weak self] in self?.playPauseFromHotkey() })
 
         let updates = UpdateController(playback: playback)
         self.updates = updates
@@ -109,6 +114,13 @@ final class AppCoordinator {
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in
             DispatchQueue.main.async { NSApp.terminate(nil) }
         }
+    }
+
+    /// Quit step one, before AppKit terminates: stops speech and gives other media back within a 2 s deadline, so
+    /// the main thread is never blocked waiting for the adapter.
+    func prepareForQuit() async {
+        // Stops playback itself before resuming other media, so that media never plays over cue-tip's speech.
+        await media.shutdown(deadline: 2)
     }
 
     func shutdown() {
