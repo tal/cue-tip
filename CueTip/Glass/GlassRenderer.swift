@@ -58,6 +58,7 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
     /// Where the wiper was last frame, and on which line; nil while there is none. It leaves water only on the glass
     /// it crossed since, on that same line.
     private var lastWiper: (line: Int?, x: Float)?
+    private var lastSweep: (x: Float, direction: GlassSweepDirection)?
 
     private var lastTime: CFTimeInterval?
     private var clock: Double
@@ -167,6 +168,22 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
         case .on: lastWiper = (reading.line, reading.wiperX)
         case .off: lastWiper = nil
         }
+        // Switch wipe: prevX = x on the first frame of a pass (or after a direction change), so only glass crossed counts.
+        mu.sweepMode = reading.sweep.shaderValue
+        mu.sweepX = reading.sweepX
+        mu.sweepDirection = reading.sweepDirection.rawValue
+        switch reading.sweep {
+        case .on:
+            if let last = lastSweep, last.direction == reading.sweepDirection {
+                mu.sweepPrevX = last.x
+            } else {
+                mu.sweepPrevX = reading.sweepX
+            }
+            lastSweep = (reading.sweepX, reading.sweepDirection)
+        case .off:
+            mu.sweepPrevX = reading.sweepX
+            lastSweep = nil
+        }
         if let enc = cmd.makeComputeCommandEncoder() {
             enc.setComputePipelineState(maskPipeline)
             enc.setTexture(prev, index: 0)
@@ -212,6 +229,9 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
             u.wiperX = reading.wiperX
             u.lineStartX = reading.lineStartX
             u.wiperMode = reading.ridge.shaderValue
+            u.sweepMode = reading.sweep.shaderValue
+            u.sweepX = reading.sweepX
+            u.sweepDirection = reading.sweepDirection.rawValue
             enc.setRenderPipelineState(renderPipeline)
             enc.setFragmentBytes(&u, length: MemoryLayout<GlassUniforms>.stride, index: 0)
             enc.setFragmentTexture(next, index: 0)
@@ -235,6 +255,9 @@ private struct ReadingUniforms {
     var lineStartX: Float = 0
     var shiftY: Float = 0
     var line: Int?
+    var sweepX: Float = 0
+    var sweepDirection: GlassSweepDirection = .rightward
+    var sweep: GlassFeature = .off
     var wiperArc: Float
     var glowStrength: Float
 
@@ -242,6 +265,12 @@ private struct ReadingUniforms {
         wiperArc = input.settings.wiperArc
         glowStrength = input.settings.glowStrength
         guard let reading = input.reading else { return }
+        // A moving effect: never under Reduce Motion.
+        if case .blade(let x, let direction) = reading.sweep, input.motion == .animated {
+            sweep = .on
+            sweepX = Float(x)
+            sweepDirection = direction
+        }
         shiftY = Float(reading.shiftY.rounded())
         if let word = reading.wordRect, !word.isEmpty {
             glow = .on

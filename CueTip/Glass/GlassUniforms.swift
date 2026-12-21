@@ -138,6 +138,15 @@ struct GlassFrameInput {
     var reading: GlassReadingInput?
 }
 
+/// Which way the switch-wipe blade is travelling. Raw values match GLASS_SWEEP_* in GlassShaderCommon.h.
+enum GlassSweepDirection: UInt32 { case rightward = 0, leftward = 1 }
+
+/// The switch wipe: a straight blade across the whole pane. x is in pane space (glass-view points, y-up).
+enum GlassSweep {
+    case none
+    case blade(x: CGFloat, direction: GlassSweepDirection)
+}
+
 /// What the reading pane hands the glass every frame. All geometry is in glass-view coordinates:
 /// points, y-up, origin at the bottom-left of RainGlassView (the shader's pane space).
 struct GlassReadingInput {
@@ -155,8 +164,10 @@ struct GlassReadingInput {
     var shiftY: CGFloat
     /// Index of the line in lineRect. The blade leaves water only on glass it crossed on the same line.
     var line: Int?
+    /// The switch wipe's full-pane blade. Independent of lineRect.
+    var sweep: GlassSweep
 
-    static let none = GlassReadingInput(wordRect: nil, lineRect: nil, lineStartX: 0, wiperX: 0, ridge: .off, shiftY: 0, line: nil)
+    static let none = GlassReadingInput(wordRect: nil, lineRect: nil, lineStartX: 0, wiperX: 0, ridge: .off, shiftY: 0, line: nil, sweep: .none)
 }
 
 // MARK: - Shader struct mirrors (see GlassShaderCommon.h)
@@ -181,8 +192,8 @@ struct MaskUniforms {
     var waterMode: UInt32 = GlassWater.off.rawValue
     var dripClock: Float = 0
     var wetness: Float = 0
-    var _pad0: UInt32 = 0
-    var _pad1: UInt32 = 0
+    var sweepPrevX: Float = 0
+    var sweepDirection: UInt32 = GlassSweepDirection.rightward.rawValue
     var _pad2: UInt32 = 0
 }
 
@@ -219,7 +230,7 @@ struct GlassUniforms {
     /// RGB of the light behind the current word; w is unused.
     var glowColor = SIMD4<Float>(repeating: 0)
     var wetness: Float = 0
-    var _pad3: UInt32 = 0
+    var sweepDirection: UInt32 = GlassSweepDirection.rightward.rawValue
     var _pad4: UInt32 = 0
     var _pad5: UInt32 = 0
 }

@@ -50,6 +50,140 @@ final class ReadingScrollView: NSScrollView {
     }
 }
 
+/// The snapshot of the outgoing text during a switch wipe. Purely visual: it never takes clicks or scroll events,
+/// which go to the reading pane underneath.
+private final class SwitchWipeSnapshotView: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The views and masks behind the switch wipe. The outgoing text is a snapshot laid exactly over the scroll view (same
+/// superview and frame, just above it); the incoming text is the live text view, hidden or revealed by a horizontal
+/// mask on the clip view's layer. The scroll view's own layer keeps its top/bottom fade mask: the clip view's layer is
+/// a sublayer of it, so the two masks compose instead of replacing each other. The snapshot has the same fade baked in.
+/// Both masks are horizontal gradients, which a flipped layer does not mirror.
+@MainActor
+private final class SwitchWipeCurtain {
+    enum Cover { case covered, unavailable }
+
+    private let scrollView: ReadingScrollView
+    private var snapshot: SwitchWipeSnapshotView?
+    private let snapshotMask = SwitchWipeCurtain.makeMask()
+    private let textMask = SwitchWipeCurtain.makeMask()
+
+    init(scrollView: ReadingScrollView) {
+        self.scrollView = scrollView
+    }
+
+    /// Lays a picture of what the scroll view shows now over it. Call before the text is replaced.
+    func coverWithSnapshot() -> Cover {
+        removeSnapshot()
+        guard let superview = scrollView.superview, let image = Self.snapshotImage(of: scrollView) else { return .unavailable }
+        let view = SwitchWipeSnapshotView(frame: scrollView.frame)
+        view.image = image
+        view.imageScaling = .scaleAxesIndependently
+        view.imageFrameStyle = .none
+        view.isEditable = false
+        view.wantsLayer = true
+        view.setAccessibilityElement(false)
+        superview.addSubview(view, positioned: .above, relativeTo: scrollView)
+        snapshot = view
+        return .covered
+    }
+
+    /// Pass 1: the old text survives right of the blade, the new text is hidden.
+    func takeOff(fadingInOver span: ClosedRange<CGFloat>, paneView: NSView) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let snapshot { reveal(snapshot, with: snapshotMask, fadingInOver: span, paneView: paneView) }
+        hideText()
+        CATransaction.commit()
+    }
+
+    /// Pass 2: the snapshot is gone and the new text shows right of the blade.
+    func putOn(fadingInOver span: ClosedRange<CGFloat>, paneView: NSView) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        removeSnapshot()
+        reveal(clipView, with: textMask, fadingInOver: span, paneView: paneView)
+        CATransaction.commit()
+    }
+
+    /// Back to the plain reading pane: no snapshot, no reveal mask.
+    func remove() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        removeSnapshot()
+        if let layer = clipView.layer, layer.mask === textMask { layer.mask = nil }
+        CATransaction.commit()
+    }
+
+    private var clipView: NSClipView { scrollView.contentView }
+
+    private func hideText() {
+        let clip = clipView
+        if clip.layer == nil { clip.wantsLayer = true }
+        guard let layer = clip.layer else { return }
+        if layer.mask !== textMask { layer.mask = textMask }
+        textMask.frame = layer.bounds
+        textMask.locations = [1, 1]
+    }
+
+    /// Opaque right of the span, clear left of it, a soft ramp across it. The span is in pane x.
+    private func reveal(_ view: NSView, with mask: CAGradientLayer, fadingInOver span: ClosedRange<CGFloat>, paneView: NSView) {
+        if view.layer == nil { view.wantsLayer = true }
+        guard let layer = view.layer else { return }
+        if layer.mask !== mask { layer.mask = mask }
+        mask.frame = layer.bounds
+        let width = max(view.bounds.width, 1)
+        func fraction(_ paneX: CGFloat) -> NSNumber {
+            let x = view.convert(NSPoint(x: paneX, y: 0), from: paneView).x
+            return NSNumber(value: Double(min(max((x - view.bounds.minX) / width, 0), 1)))
+        }
+        mask.locations = [fraction(span.lowerBound), fraction(span.upperBound)]
+    }
+
+    private func removeSnapshot() {
+        snapshot?.layer?.mask = nil
+        snapshot?.removeFromSuperview()
+        snapshot = nil
+    }
+
+    private static func makeMask() -> CAGradientLayer {
+        let mask = CAGradientLayer()
+        mask.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        mask.locations = [0, 0]
+        return mask
+    }
+
+    /// The scroll view as drawn, with its top/bottom fade baked in (cacheDisplay draws the views, not the layer tree,
+    /// so the fade mask is not in the capture; it also ignores any reveal mask, so the text comes out whole).
+    private static func snapshotImage(of scrollView: ReadingScrollView) -> NSImage? {
+        let bounds = scrollView.bounds
+        guard bounds.width >= 1, bounds.height >= 1,
+              let capture = scrollView.bitmapImageRepForCachingDisplay(in: bounds),
+              let output = scrollView.bitmapImageRepForCachingDisplay(in: bounds),
+              let context = NSGraphicsContext(bitmapImageRep: output) else { return nil }
+        scrollView.cacheDisplay(in: bounds, to: capture)
+        let top = min(0.5, ReadingScrollView.topFade / bounds.height)
+        let bottom = min(0.5, ReadingScrollView.bottomFade / bounds.height)
+        let locations: [CGFloat] = [0, bottom, 1 - top, 1]
+        let fade = NSGradient(colors: [.clear, .black, .black, .clear], atLocations: locations, colorSpace: .sRGB)
+        let rect = NSRect(origin: .zero, size: bounds.size)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        capture.draw(in: rect, from: .zero, operation: .copy, fraction: 1, respectFlipped: false, hints: nil)
+        // Keeps the capture only where the gradient is opaque; 90° runs bottom (location 0) to top.
+        context.cgContext.setBlendMode(.destinationIn)
+        fade?.draw(in: rect, angle: 90)
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: bounds.size)
+        image.addRepresentation(output)
+        return image
+    }
+}
+
 /// Drives the reading text once per glass frame: current word from playback, colour fades, auto-scroll that keeps the
 /// spoken line on the second visible row, and the word/line geometry the glass uses for the glow and the line wiper.
 @MainActor
@@ -58,6 +192,16 @@ final class ReadingPaneDriver {
     private enum AutoFollow { case following, pausedUntil(CFTimeInterval) }
     private enum ScrollSync { case ease, snapToNextTarget }
     private enum TickSource { case glass, fallback }
+    /// The switch wipe when new text arrives: a full-pane blade sweeps left to right taking the old text off, then
+    /// right to left putting the new text on. The new text is loaded at once (word indices always match playback);
+    /// the old text is a snapshot shown during the first pass. Each pass carries its start time.
+    private enum SwitchWipe: Equatable {
+        case idle
+        /// Pass 1, rightward: the old text survives only ahead of (right of) the blade; the new text is hidden.
+        case takingOff(start: CFTimeInterval)
+        /// Pass 2, leftward: the new text shows behind (right of) the blade; nothing yet ahead of it.
+        case puttingOn(start: CFTimeInterval)
+    }
 
     /// A colour fade. The colour is drawn every frame as a layout-manager temporary attribute (no relayout); the
     /// shadow lives in the text storage and is only rewritten a few times per fade, since storage edits invalidate
@@ -82,6 +226,12 @@ final class ReadingPaneDriver {
     private static let fallbackTickInterval: CFTimeInterval = 0.25
     /// Storage writes of the shadow per fade (the last one also writes the final colour).
     private static let shadowSteps = 3
+    /// Each of the switch wipe's two passes.
+    private static let switchWipePassDuration: CFTimeInterval = 0.55
+    /// How far past the pane's edges the switch-wipe blade starts and ends.
+    private static let switchWipeOvershoot: CGFloat = 14
+    /// The soft edge of the text masks next to the switch-wipe blade.
+    private static let switchWipeEdge: CGFloat = 6
 
     private let playback: PlaybackController
     private let settingsStore: GlassSettingsStore
@@ -104,6 +254,10 @@ final class ReadingPaneDriver {
     /// The line the wiper stamped last frame. When the voice moves on to a later line, the old line is stamped to its
     /// end for one frame so a skipped or unfinished tail does not stay fogged.
     private var stampedLine: Int?
+    private var switchWipe: SwitchWipe = .idle
+    private let curtain: SwitchWipeCurtain
+    /// Bumped per switch wipe, so a stale watchdog check from an earlier one does nothing.
+    private var switchWipeGeneration = 0
     private var settingsToken: ObservationToken?
 
     init(playback: PlaybackController, settingsStore: GlassSettingsStore, textView: NSTextView, scrollView: ReadingScrollView, paneView: NSView) {
@@ -112,6 +266,7 @@ final class ReadingPaneDriver {
         self.textView = textView
         self.scrollView = scrollView
         self.paneView = paneView
+        curtain = SwitchWipeCurtain(scrollView: scrollView)
         settings = settingsStore.settings
         style = ReadingTextStyle(settings: settings)
         settingsToken = settingsStore.addObserver { [weak self] in self?.settingsChanged($0) }
@@ -125,9 +280,10 @@ final class ReadingPaneDriver {
     // MARK: Inputs
 
     /// New text (or none): restyle from scratch, re-measure, scroll to the top. The same text again is a no-op, so
-    /// status refreshes do not reset the pane.
+    /// status refreshes do not reset the pane. Replacing text runs the switch wipe when the glass is animating.
     func load(text: String) {
         guard text != loadedText else { return }
+        let wipe = prepareSwitchWipe()
         loadedText = text
         textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: style.baseAttributes))
         clearTemporaryColors()
@@ -141,6 +297,7 @@ final class ReadingPaneDriver {
         reportedScroll = 0
         scrollSync = .snapToNextTarget
         applyCurrent(index(from: playback.currentWordTiming()), at: CACurrentMediaTime(), animation: .snap)
+        beginSwitchWipe(wipe)
     }
 
     /// Keeps the text in step when the glass is not rendering (no Metal, or the panel is occluded).
@@ -229,7 +386,12 @@ final class ReadingPaneDriver {
 
     private func tick(dt: TimeInterval, source: TickSource) -> GlassReadingInput {
         let now = CACurrentMediaTime()
-        if source == .glass { lastGlassTick = now }
+        // No glass frames, or Reduce Motion: a running switch wipe ends at once (the new text simply shows).
+        switch (source, Self.motion) {
+        case (.glass, .animated): lastGlassTick = now
+        case (.glass, .still): lastGlassTick = now; endSwitchWipe()
+        case (.fallback, _): endSwitchWipe()
+        }
         let phase = Self.phase(playback.status)
         let timing = playback.currentWordTiming()
 
@@ -253,7 +415,113 @@ final class ReadingPaneDriver {
         let actual = scrollView.contentView.bounds.origin.y.rounded()
         let shift = actual - reportedScroll
         reportedScroll = actual
+        // The switch wipe owns the glass while it runs: no line wiper, ridge or word glow, so the blades do not fight.
+        if let sweep = advanceSwitchWipe(at: now) {
+            stampedLine = nil
+            var input = GlassReadingInput.none
+            input.shiftY = shift
+            input.sweep = sweep
+            return input
+        }
         return readingInput(index: index, timing: timing, phase: phase, shiftY: shift)
+    }
+
+    // MARK: Switch wipe
+
+    /// Ends any running switch wipe, then decides how the next text comes in, snapshotting the old text if it is to
+    /// be wiped off. Call before the text is replaced. A wipe cut short starts over from the text the pane holds now.
+    private func prepareSwitchWipe() -> SwitchWipe {
+        // Still taking the old text off: the snapshot on screen is what the user last saw, and the text it hides was
+        // never shown. Keep that pass going rather than snapshotting the hidden text and wiping it off in turn.
+        if case .takingOff = switchWipe { return switchWipe }
+        endSwitchWipe()
+        let now = CACurrentMediaTime()
+        // Animated only with live glass frames to drive it and a pane on screen to show it (not collapsed or hidden).
+        guard Self.motion == .animated, now - lastGlassTick <= Self.fallbackTickInterval, let paneView,
+              paneView.window?.isVisible == true, !scrollView.isHiddenOrHasHiddenAncestor else { return .idle }
+        guard textView.string.contains(where: { !$0.isWhitespace }) else { return .puttingOn(start: now) }
+        switch curtain.coverWithSnapshot() {
+        case .covered: return .takingOff(start: now)
+        case .unavailable: return .puttingOn(start: now)
+        }
+    }
+
+    /// Starts the wipe chosen by prepareSwitchWipe once the new text is in, masking it before it is ever drawn.
+    private func beginSwitchWipe(_ wipe: SwitchWipe) {
+        switchWipe = wipe
+        guard wipe != .idle else { return }
+        _ = advanceSwitchWipe(at: CACurrentMediaTime())
+        switchWipeGeneration += 1
+        scheduleSwitchWipeWatchdog(generation: switchWipeGeneration)
+    }
+
+    /// Moves the wipe on to `now` and masks the text to match. nil when no wipe is running. The frame a pass ends on
+    /// still shows its blade at the far edge, so the glass is cleared edge to edge.
+    private func advanceSwitchWipe(at now: CFTimeInterval) -> GlassSweep? {
+        guard switchWipe != .idle else { return nil }
+        // Collapsed or hidden mid-wipe: end it so this frame (possibly the last before the glass freezes) has no blade.
+        guard let paneView, paneView.window?.isVisible == true, !scrollView.isHiddenOrHasHiddenAncestor else {
+            endSwitchWipe()
+            return nil
+        }
+        let pane = paneView.bounds
+        let leftmost = pane.minX - Self.switchWipeOvershoot
+        let rightmost = pane.maxX + Self.switchWipeOvershoot
+        let edge = Self.switchWipeEdge
+        switch switchWipe {
+        case .idle:
+            return nil
+        case .takingOff(let start):
+            let t = (now - start) / Self.switchWipePassDuration
+            if t >= 1 {
+                // Reached the right edge: the old text is gone; the blade turns back next frame.
+                switchWipe = .puttingOn(start: now)
+                curtain.putOn(fadingInOver: (rightmost + edge)...(rightmost + 2 * edge), paneView: paneView)
+                return .blade(x: rightmost, direction: .rightward)
+            }
+            let x = leftmost + (rightmost - leftmost) * Self.easeInOut(t)
+            // Like the mockup's applySweepMask: the old text ramps in just behind the blade.
+            curtain.takeOff(fadingInOver: (x - edge)...x, paneView: paneView)
+            return .blade(x: x, direction: .rightward)
+        case .puttingOn(let start):
+            let t = (now - start) / Self.switchWipePassDuration
+            if t >= 1 {
+                endSwitchWipe()
+                return .blade(x: leftmost, direction: .leftward)
+            }
+            let x = rightmost + (leftmost - rightmost) * Self.easeInOut(t)
+            // The new text ramps in just behind the blade, which is its right side on the way back.
+            curtain.putOn(fadingInOver: x...(x + edge), paneView: paneView)
+            return .blade(x: x, direction: .leftward)
+        }
+    }
+
+    /// Back to the plain reading pane at once: snapshot and masks gone, the new text whole.
+    private func endSwitchWipe() {
+        guard switchWipe != .idle else { return }
+        switchWipe = .idle
+        curtain.remove()
+    }
+
+    /// The glass can stop drawing mid-wipe (occluded, collapsed, frozen) with no word change to trigger a fallback
+    /// tick, for instance while paused. Checks while the wipe runs and ends it once glass frames have stopped.
+    private func scheduleSwitchWipeWatchdog(generation: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallbackTickInterval) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, generation == self.switchWipeGeneration, self.switchWipe != .idle else { return }
+                if CACurrentMediaTime() - self.lastGlassTick > Self.fallbackTickInterval {
+                    self.endSwitchWipe()
+                } else {
+                    self.scheduleSwitchWipeWatchdog(generation: generation)
+                }
+            }
+        }
+    }
+
+    /// The mockup's easeIO.
+    private static func easeInOut(_ t: Double) -> CGFloat {
+        let x = min(max(t, 0), 1)
+        return CGFloat(x < 0.5 ? 2 * x * x : 1 - pow(-2 * x + 2, 2) / 2)
     }
 
     private func readingInput(index: Int?, timing: (word: AlignedWord, mediaTime: TimeInterval)?, phase: Phase, shiftY: CGFloat) -> GlassReadingInput {

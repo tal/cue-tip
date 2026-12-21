@@ -65,6 +65,7 @@ The floating bar shows the spoken text over the glass. The spoken line stays on 
 
 - Clicking the pane makes it take the keyboard (so Space works) without activating cue-tip. Other plain keys are ignored while it has the keyboard; click your own window to type there again.
 - After an item finishes or is stopped its text stays in the pane until the next item starts.
+- When new text replaces text already showing, a wiper blade sweeps the old text off left to right, then the new text on right to left (about half a second each). Audio is not delayed. Reduce Motion, or glass that is not rendering, swaps the text at once.
 - After an item finishes or is stopped, the pane collapses to the grip pill after 15 seconds by default. It shrinks around the grip and keeps its top edge, unless it sits against a screen edge or in a corner: then it folds into that edge or corner. Change this in **Settings → Playback → Collapse Reading Pane** (5 seconds to 5 minutes, or never). It waits while the pointer is over the pane, and opens again when the next item starts.
 
 ## API keys

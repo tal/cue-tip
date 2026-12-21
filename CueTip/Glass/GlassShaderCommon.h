@@ -25,6 +25,8 @@ using namespace metal;
 #define GLASS_WATER_OFF            0u
 #define GLASS_WATER_SETTLE         1u
 #define GLASS_WATER_DEPOSIT        2u
+#define GLASS_SWEEP_RIGHT          0u
+#define GLASS_SWEEP_LEFT           1u
 
 // 112 bytes, stride 112, alignment 16
 struct MaskUniforms {
@@ -37,10 +39,10 @@ struct MaskUniforms {
     float  shiftY;         // 48  whole points the text moved up this frame (0 without a reading provider)
     float  wiperX;         // 52  wiper blade centre x, pane space
     float  lineStartX;     // 56  left edge of the wiped band, pane space
-    float  sweepX;         // 60  STUB: full-pane sweep front x, pane space; 0 now
+    float  sweepX;         // 60  switch wipe: full-pane blade x this frame, pane space
     uint   brushMode;      // 64  GLASS_FEATURE_*
     uint   wiperMode;      // 68  GLASS_FEATURE_* (ON while a current line is supplied)
-    uint   sweepMode;      // 72  GLASS_FEATURE_* (always OFF: switch wipe is out of scope)
+    uint   sweepMode;      // 72  GLASS_FEATURE_* (ON while the switch-wipe blade is on screen)
     uint   clearMode;      // 76  GLASS_MASK_*  (CLEAR on first frame / after mask texture (re)creation)
     float  wiperArc;       // 80  bow of the wiper's sweep across the pane, pts (default 16); see wiperSpace
     float  wiperPrevX;     // 84  wiperX of the previous frame; equals wiperX when the blade did not move forward
@@ -48,8 +50,8 @@ struct MaskUniforms {
                            //     SETTLE lets it run and dry; DEPOSIT also lets the moving blade leave more
     float  dripClock;      // 92  seconds, the glass clock wrapped to GlassMetrics.dripClockPeriod; moves the drips
     float  wetness;        // 96  0…1, how wet the glass is (rain and condensation); scales the water the blade moves
-    uint   _pad0;          // 100
-    uint   _pad1;          // 104
+    float  sweepPrevX;     // 100 sweepX of the previous frame; equals sweepX on the first frame of a pass
+    uint   sweepDirection; // 104 GLASS_SWEEP_*
     uint   _pad2;          // 108
 };
 
@@ -73,19 +75,19 @@ struct GlassUniforms {
     float  beadDarkness;          //  96  .4…1, default .80: brightness multiplier of what a bead shows (mockup .80)
     float  runningDropFrequency;  // 100  0…1, default .5: replaces the .5 in `h11(..) < uRain*.5`
     float  wiperX;                // 104  wiper blade centre x, pane space
-    float  sweepX;                // 108  STUB: 0
+    float  sweepX;                // 108  switch wipe: blade x, pane space
     uint   motionMode;            // 112  GLASS_MOTION_*
     uint   transparencyMode;      // 116  GLASS_TRANSPARENCY_*
     uint   wordMode;              // 120  GLASS_FEATURE_*: glow behind the current word
     uint   wiperMode;             // 124  GLASS_FEATURE_*: blade and the water it pushes (mask stamping is MaskUniforms.wiperMode)
-    uint   sweepMode;             // 128  GLASS_FEATURE_* (always OFF)
+    uint   sweepMode;             // 128  GLASS_FEATURE_* (ON while the switch-wipe blade is on screen)
     float  wiperArc;              // 132  bow of the wiper's sweep across the pane, pts (default 16); see wiperSpace
     float  glowStrength;          // 136  word glow multiplier, 0…2 (default 1)
     float  lineStartX;            // 140  left edge of the wiped band, pane space
     float4 background;           // 144  haze brightness, haze warmth, surface grain and edge sheen
     float4 glowColor;            // 160  rgb of the light behind the current word; w unused
     float  wetness;              // 176  same as MaskUniforms.wetness
-    uint   _pad3;                // 180
+    uint   sweepDirection;       // 180  GLASS_SWEEP_*
     uint   _pad4;                // 184
     uint   _pad5;                // 188
 };
