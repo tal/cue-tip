@@ -35,6 +35,14 @@ jobs:
       - name: Select Xcode and install Metal toolchain
         run: scripts/ci-xcode-setup.sh
 
+      - name: Unit tests (standalone)
+        run: |
+          set -o pipefail
+          swiftc CueTip/{WordAligner,MarkdownStrip,SpeechMarkup}.swift Tests/PlaybackTextTests.swift -o "$RUNNER_TEMP/cue-tip-text-tests"
+          "$RUNNER_TEMP/cue-tip-text-tests"
+          swiftc CueTip/Update/ReleaseVersion.swift CueTip/Update/GitHubRelease.swift Tests/UpdateVersionTests.swift -o "$RUNNER_TEMP/cue-tip-update-tests"
+          "$RUNNER_TEMP/cue-tip-update-tests"
+
       - name: Build (unsigned, universal, Release)
         run: |
           set -o pipefail

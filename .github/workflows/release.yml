@@ -30,7 +30,12 @@ jobs:
     env:
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID || '54JQ6X759W' }}
       BUILD_NUMBER: ${{ github.run_number }}
+      # ZIP_NAME, its .sha256 file, the tag format v<MARKETING_VERSION>-build.<BUILD_NUMBER> and a single
+      # top-level cue-tip.app in the zip are a contract with the in-app updater (CueTip/Update/GitHubRelease.swift
+      # and ReleaseVersion.swift). Installed copies parse them; change them only together with the updater.
       ZIP_NAME: cue-tip-macOS-universal.zip
+      # Same string as UpdateInstaller.requirementText in CueTip/Update/UpdateInstaller.swift; keep them equal.
+      UPDATE_REQUIREMENT: 'identifier "by.tal.cue-tip" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "54JQ6X759W"'
     steps:
       # The `runner` context isn't available in job-level env, so derive the
       # temp paths here. First step, so the always() cleanup sees them.
@@ -60,12 +65,22 @@ jobs:
             | jq -r '[.[] | select(.target == "cue-tip")][0].buildSettings.MARKETING_VERSION // empty'
           )"
           [[ -n "$marketing_version" ]] || { echo "::error::Could not read MARKETING_VERSION"; exit 1; }
+          # Installed updaters only understand dotted numbers (no prerelease suffixes such as 0.2.0-beta).
+          [[ "$marketing_version" =~ ^[0-9]+(\.[0-9]+)*$ ]] \
+            || { echo "::error::MARKETING_VERSION '$marketing_version' must be dotted numbers only, for the updater"; exit 1; }
           tag="v${marketing_version}-build.${BUILD_NUMBER}"
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
             echo "::error::Tag $tag already exists"; exit 1
           fi
           # Nearest earlier release tag reachable from this commit (empty if none).
           previous_tag="$(git describe --tags --abbrev=0 --match 'v*-build.*' HEAD 2>/dev/null || true)"
+          # The updater only installs a strictly newer build, so build numbers must keep rising.
+          if [[ -n "$previous_tag" ]]; then
+            previous_build="${previous_tag##*-build.}"
+            if [[ "$previous_build" =~ ^[0-9]+$ ]] && (( previous_build >= BUILD_NUMBER )); then
+              echo "::error::Build $BUILD_NUMBER is not above $previous_tag's build $previous_build"; exit 1
+            fi
+          fi
           {
             echo "marketing_version=$marketing_version"
             echo "tag=$tag"
@@ -203,6 +218,31 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$OUT_DIR/$ZIP_NAME"
           (cd "$OUT_DIR" && shasum -a 256 "$ZIP_NAME" | tee "$ZIP_NAME.sha256")
 
+      - name: Verify zip as the updater will
+        # Mirrors UpdateInstaller: unzip with ditto, exactly one cue-tip.app, the Developer ID requirement,
+        # Gatekeeper, and the version the tag promises.
+        env:
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+        run: |
+          set -o pipefail
+          check_dir="$RUNNER_TEMP/updater-check"
+          rm -rf "$check_dir" && mkdir -p "$check_dir"
+          ditto -x -k "$OUT_DIR/$ZIP_NAME" "$check_dir"
+          entries="$(ls -A "$check_dir")"
+          [[ "$entries" == "cue-tip.app" ]] || { echo "::error::Zip must hold only cue-tip.app, found: $entries"; exit 1; }
+          app="$check_dir/cue-tip.app"
+          [[ -d "$app" && ! -L "$app" ]] || { echo "::error::cue-tip.app is not a folder"; exit 1; }
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --verify --deep --strict -R="$UPDATE_REQUIREMENT" "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=4 "$app"
+          plist="$app/Contents/Info.plist"
+          bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+          short_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+          [[ "$bundle_version" == "$BUILD_NUMBER" ]] || { echo "::error::CFBundleVersion $bundle_version != $BUILD_NUMBER"; exit 1; }
+          [[ "$short_version" == "$MARKETING_VERSION" ]] || { echo "::error::CFBundleShortVersionString $short_version != $MARKETING_VERSION"; exit 1; }
+          rm -rf "$check_dir"
+
       - name: Generate release notes
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -215,6 +255,8 @@ jobs:
           cat "$OUT_DIR/notes.md"
 
       - name: Publish GitHub Release
+        # `gh release create` with files uploads them to a draft and publishes it afterwards, so
+        # releases/latest (which the updater reads) never shows this release without its zip.
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}

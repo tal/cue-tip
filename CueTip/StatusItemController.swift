@@ -6,10 +6,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let hotkeys: HotkeyManager
     private let statusItem: NSStatusItem
     private var playbackToken: ObservationToken?
+    private let updates: UpdateController
+    private var updatesToken: ObservationToken?
 
-    init(coordinator: AppCoordinator, hotkeys: HotkeyManager) {
+    init(coordinator: AppCoordinator, hotkeys: HotkeyManager, updates: UpdateController) {
         self.coordinator = coordinator
         self.hotkeys = hotkeys
+        self.updates = updates
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
@@ -22,6 +25,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         playbackToken = coordinator.playback.addObserver { [weak self] event in
             if case .statusChanged = event { self?.updateIcon() }
         }
+        updatesToken = updates.addObserver { [weak self] _ in self?.updateIcon() }
     }
 
     deinit {
@@ -30,7 +34,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func updateIcon() {
         var symbol = "text.bubble"
-        if case .playing = coordinator.playback.status { symbol = "waveform" }
+        if case .playing = coordinator.playback.status {
+            symbol = "waveform"
+        } else if updates.waitingUpdate != nil {
+            // An update is waiting. Not while reading, when the waveform says more.
+            symbol = "arrow.down.circle"
+        }
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "cue-tip")
         image?.isTemplate = true
         statusItem.button?.image = image
@@ -43,6 +52,21 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let playback = coordinator.playback
         let hasCurrent = playback.currentItemID != nil
         let hasPlayable = hasCurrent || !coordinator.store.items.isEmpty
+
+        switch updates.state {
+        case .available(_, let version):
+            add(to: menu, "Update Available: \(version.display)…", #selector(showUpdate))
+            menu.addItem(.separator())
+        case .downloading(let progress):
+            let percent = progress.fraction.formatted(.percent.precision(.fractionLength(0)))
+            add(to: menu, "Downloading Update… \(percent)", #selector(showUpdate), enabled: false)
+            menu.addItem(.separator())
+        case .verifying, .installing:
+            add(to: menu, "Installing Update…", #selector(showUpdate), enabled: false)
+            menu.addItem(.separator())
+        case .idle, .checking, .upToDate, .failed:
+            break
+        }
 
         add(to: menu, "Open cue-tip…", #selector(openWindow))
         add(to: menu, "Settings…", #selector(openSettings))
@@ -72,6 +96,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+        add(to: menu, "Check for Updates…", #selector(checkForUpdates), enabled: updates.isBusy == .quiet)
         add(to: menu, "Quit cue-tip", #selector(quit))
     }
 
@@ -98,5 +123,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func readSelection() { coordinator.readSelection() }
     @objc private func toggleBar() { coordinator.bar.toggle() }
     @objc private func resumeCards() { coordinator.resumeResponseCards() }
+    @objc private func showUpdate() { updates.presentPrompt() }
+    @objc private func checkForUpdates() { coordinator.checkForUpdates() }
     @objc private func quit() { NSApp.terminate(nil) }
 }
