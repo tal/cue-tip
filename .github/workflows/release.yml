@@ -155,7 +155,13 @@ jobs:
       - name: Verify signature and architectures
         run: |
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-          for bin in "$APP_PATH/Contents/MacOS/cue-tip" "$APP_PATH/Contents/Helpers/CueTipSpeechService"; do
+          # The media adapter is embedded for /usr/bin/perl to load, never linked by the app.
+          if otool -L "$APP_PATH/Contents/MacOS/cue-tip" | grep -q MediaRemoteAdapter; then
+            echo "::error::cue-tip must not link MediaRemoteAdapter"; exit 1
+          fi
+          [[ -f "$APP_PATH/Contents/Resources/mediaremote-adapter.pl" ]] || { echo "::error::media adapter script missing"; exit 1; }
+          for bin in "$APP_PATH/Contents/MacOS/cue-tip" "$APP_PATH/Contents/Helpers/CueTipSpeechService" \
+                     "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter"; do
             codesign --verify --strict --verbose=2 "$bin"
             info="$(codesign -dvv "$bin" 2>&1)"
             echo "$info" | grep -E "^(Authority|TeamIdentifier|flags|Timestamp)" || true

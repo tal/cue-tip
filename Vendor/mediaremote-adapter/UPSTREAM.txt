@@ -1,0 +1,10 @@
+https://github.com/ungive/mediaremote-adapter at commit 9e9dcbe, patched (see below). BSD 3-Clause, see LICENSE.
+
+cue-tip patch (small, two files): `send` accepts --expect-pid=N, --expect-bundle-id=ID and --expect-playing=yes|no.
+Inside the same process, after the supported-command validation and immediately before MediaRemote's sendCommand,
+it reads the current now playing application (pid, bundle identifier, playing state) and, if any expectation does
+not hold or the read times out, sends nothing and exits with code 3. MediaRemote's headers vendored here offer no
+application-targeted send (sendCommand takes only a command and options, and goes to the current now playing
+application), so this narrows the race rather than removing it.
+  - src/adapter/send.m: verifyExpectedTarget() and its call in adapter_send
+  - bin/mediaremote-adapter.pl: parses the three options and documents them in the help text

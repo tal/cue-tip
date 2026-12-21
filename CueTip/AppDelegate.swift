@@ -4,6 +4,9 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var coordinator: AppCoordinator?
     private var signalSources: [DispatchSourceSignal] = []
+    private var quit: QuitProgress = .notStarted
+
+    private enum QuitProgress { case notStarted, preparing, ready }
 
     @MainActor
     static func main() {
@@ -37,6 +40,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         coordinator?.bar.show(reason: .relaunch)
         return false
+    }
+
+    /// Hands other media back asynchronously (under one overall deadline) instead of blocking the main thread.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        switch quit {
+        case .ready:
+            return .terminateNow
+        case .preparing:
+            return .terminateLater
+        case .notStarted:
+            guard let coordinator else { return .terminateNow }
+            quit = .preparing
+            Task { @MainActor in
+                await coordinator.prepareForQuit()
+                self.quit = .ready
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

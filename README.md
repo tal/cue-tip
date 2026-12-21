@@ -155,6 +155,23 @@ Siri and System Voice are both from Apple:
 - Tested on macOS 27.0.1 only.
 - A voice marked **approximate highlighting** gives no word times, so cue-tip estimates them from the sound. The highlight is usually within a quarter of a second, but can be more than a second off.
 
+## Media keys and other audio
+
+Settings → Playback → **Media Keys and Other Audio**. All three settings are remembered.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Control with Media Keys | On | From the first spoken word until reading ends, cue-tip is the Mac's Now Playing app, so the play/pause key pauses and resumes it. It stays Now Playing while paused partway, and through a chain of auto-advanced responses. |
+| Pause Other Audio | On | When reading starts, music or video playing in another app is paused first. |
+| Resume Other Audio | After 1 second | When reading ends (stop, skip, failure, or a finish with nothing to auto-advance to), cue-tip lets go of Now Playing, waits this long, then plays the other app again. |
+
+- cue-tip only resumes media it paused itself, in the same app process, and only if that app is still the Now Playing app, still paused, on the same title and at about the same position. Media you paused yourself, or played and paused again, is left alone.
+- Reading counts as ended half a second after playback goes idle, so an auto-advance or a quick replay continues the same session. New reading during the resume delay cancels the resume and keeps the memory for later.
+- On quit, cue-tip resumes what it paused straight away. After a crash or force-quit it stays paused.
+- Voice samples in Settings never pause other audio or take the media keys.
+- Other apps' media can only be read and controlled through Apple's private MediaRemote framework, which needs an entitlement since macOS 15.4. cue-tip bundles [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) (BSD 3-Clause, vendored in `Vendor/mediaremote-adapter`, commit `9e9dcbe`, with a small patch recorded in `UPSTREAM.txt`). Its framework is built by the `MediaRemoteAdapter` target and embedded (not linked) in `Contents/Frameworks`, and its script is in `Contents/Resources`. cue-tip runs it through Apple's entitled `/usr/bin/perl` with timeouts. If anything fails, other audio is simply left alone and the media keys still work.
+- Tested on macOS 27.0.1 with an ad-hoc signed adapter only.
+
 ## Hotkeys
 
 Shortcuts work with the window closed. Use **Settings → Key Bindings** to record or clear a shortcut, or restore the defaults. Changes take effect immediately and are remembered across launches.
