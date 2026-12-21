@@ -13,13 +13,6 @@ enum MediaKeyControl: String, CaseIterable {
     static func saved(in defaults: UserDefaults) -> MediaKeyControl {
         defaults.string(forKey: defaultsKey).flatMap(MediaKeyControl.init(rawValue:)) ?? defaultValue
     }
-
-    var displayName: String {
-        switch self {
-        case .on: return "On"
-        case .off: return "Off"
-        }
-    }
 }
 
 /// Whether music or video playing in another app is paused while cue-tip reads. Raw values are persisted.
@@ -33,13 +26,6 @@ enum PauseOtherMedia: String, CaseIterable {
 
     static func saved(in defaults: UserDefaults) -> PauseOtherMedia {
         defaults.string(forKey: defaultsKey).flatMap(PauseOtherMedia.init(rawValue:)) ?? defaultValue
-    }
-
-    var displayName: String {
-        switch self {
-        case .on: return "On"
-        case .off: return "Off"
-        }
     }
 }
 

@@ -16,11 +16,8 @@ final class MediaSessionController {
     private var defaultsObserver: NSObjectProtocol?
     private var onTogglePlayPause: (@MainActor () -> Void)?
     private var claimedItemID: UUID?
-    private var pauseRun: PauseRun?
-    private var resumeRun: ResumeRun?
-
-    private let ownPID = getpid()
-    private let ownBundleID = Bundle.main.bundleIdentifier
+    private var pauseRun: Run<PausedMedia?>?
+    private var resumeRun: Run<ResumeDecision>?
 
     init(playback: PlaybackController, store: QueueStore, adapter: MediaRemoteAdapter? = .bundled) {
         self.playback = playback
@@ -56,12 +53,11 @@ final class MediaSessionController {
         playback.stop()
 
         var cleanup: (@Sendable () async -> Void)?
-        let ownPID = ownPID, ownBundleID = ownBundleID
         for effect in machine.handle(.terminate, settings: settings) {
             switch effect {
             case .resumeOtherNow(let media):
                 cleanup = { [adapter] in
-                    await Self.resumeOnQuit(media, adapter: adapter, ownPID: ownPID, ownBundleID: ownBundleID)
+                    await Self.resumeOnQuit(media, adapter: adapter)
                 }
             case .resumeAfterPendingPause(let carried):
                 let run = pauseRun
@@ -71,7 +67,7 @@ final class MediaSessionController {
                 cleanup = { [adapter] in
                     let paused = await pauseTask?.value
                     if let media = paused ?? carried {
-                        await Self.resumeOnQuit(media, adapter: adapter, ownPID: ownPID, ownBundleID: ownBundleID)
+                        await Self.resumeOnQuit(media, adapter: adapter)
                     }
                 }
             case .awaitRunningResume(let media):
@@ -81,7 +77,7 @@ final class MediaSessionController {
                 let resumeTask = run?.task
                 cleanup = { [adapter] in
                     if let resumeTask, await resumeTask.value != .cancelled { return }
-                    await Self.resumeOnQuit(media, adapter: adapter, ownPID: ownPID, ownBundleID: ownBundleID)
+                    await Self.resumeOnQuit(media, adapter: adapter)
                 }
             default:
                 perform(effect)
@@ -91,12 +87,10 @@ final class MediaSessionController {
         await Self.run(cleanup, within: deadline)
     }
 
-    nonisolated private static func resumeOnQuit(_ media: PausedMedia, adapter: MediaRemoteAdapter?,
-                                                 ownPID: Int32, ownBundleID: String?) async {
+    nonisolated private static func resumeOnQuit(_ media: PausedMedia, adapter: MediaRemoteAdapter?) async {
         guard let adapter else { return }
-        let decision = await adapter.resumeIfStillPaused(media, ownPID: ownPID, ownBundleID: ownBundleID,
-                                                         cancellation: CancellationToken())
-        log(resume: decision, onQuit: true)
+        let decision = await adapter.resumeIfStillPaused(media, own: .current, cancellation: CancellationToken())
+        log(resume: decision, context: .quit)
     }
 
     /// Runs `work`, but returns after `seconds` even if it has not finished (an adapter call can't be interrupted).
@@ -113,8 +107,13 @@ final class MediaSessionController {
         }
     }
 
-    nonisolated private static func log(resume decision: ResumeDecision, onQuit: Bool) {
-        let when = onQuit ? " on quit" : ""
+    private enum ResumeLogContext: String {
+        case session = ""
+        case quit = " on quit"
+    }
+
+    nonisolated private static func log(resume decision: ResumeDecision, context: ResumeLogContext) {
+        let when = context.rawValue
         switch decision {
         case .resume:
             NSLog("cue-tip: resumed other media%@", when)
@@ -126,19 +125,17 @@ final class MediaSessionController {
     // MARK: Events
 
     private func statusChanged(_ status: PlaybackStatus) {
+        let item: (id: UUID, event: MediaSessionEvent)
         switch status {
-        case .loading(let id):
-            itemChanged(to: id)
-            send(.loading)
-        case .playing(let id):
-            itemChanged(to: id)
-            send(.playing)
-        case .paused(let id):
-            itemChanged(to: id)
-            send(.paused)
+        case .loading(let id): item = (id, .loading)
+        case .playing(let id): item = (id, .playing)
+        case .paused(let id): item = (id, .paused)
         case .idle, .failed:
             send(.ended)
+            return
         }
+        itemChanged(to: item.id)
+        send(item.event)
     }
 
     private func itemChanged(to id: UUID) {
@@ -204,12 +201,11 @@ final class MediaSessionController {
                 send(.pauseFinished(token: token, nil))
                 return
             }
-            let ownPID = ownPID, ownBundleID = ownBundleID
             let cancellation = CancellationToken()
             let task = Task.detached {
-                await adapter.pauseIfPlaying(ownPID: ownPID, ownBundleID: ownBundleID, cancellation: cancellation)
+                await adapter.pauseIfPlaying(own: .current, cancellation: cancellation)
             }
-            let run = PauseRun(token: token, cancellation: cancellation, task: task)
+            let run = Run(token: token, cancellation: cancellation, task: task)
             pauseRun = run
             Task { [weak self] in
                 let paused = await task.value
@@ -221,29 +217,27 @@ final class MediaSessionController {
                 self.send(.pauseFinished(token: token, paused))
             }
         case .cancelPause(let token):
-            if let run = pauseRun, run.token == token { run.cancellation.cancel() }
+            cancel(pauseRun, token: token)
         case .resumeOther(let media, let token):
             guard let adapter else {
                 send(.resumeFinished(token: token))
                 return
             }
-            let ownPID = ownPID, ownBundleID = ownBundleID
             let cancellation = CancellationToken()
             let task = Task.detached {
-                await adapter.resumeIfStillPaused(media, ownPID: ownPID, ownBundleID: ownBundleID,
-                                                  cancellation: cancellation)
+                await adapter.resumeIfStillPaused(media, own: .current, cancellation: cancellation)
             }
-            let run = ResumeRun(token: token, cancellation: cancellation, task: task)
+            let run = Run(token: token, cancellation: cancellation, task: task)
             resumeRun = run
             Task { [weak self] in
                 let decision = await task.value
-                Self.log(resume: decision, onQuit: false)
+                Self.log(resume: decision, context: .session)
                 guard let self else { return }
                 if self.resumeRun === run { self.resumeRun = nil }
                 self.send(.resumeFinished(token: token))
             }
         case .cancelResume(let token):
-            if let run = resumeRun, run.token == token { run.cancellation.cancel() }
+            cancel(resumeRun, token: token)
         case .resumeOtherNow, .resumeAfterPendingPause, .awaitRunningResume:
             // Only produced by `.terminate`, which `shutdown` handles itself.
             break
@@ -252,12 +246,16 @@ final class MediaSessionController {
 
     // MARK: Helpers
 
+    private func cancel<Result>(_ run: Run<Result>?, token: Int) {
+        if let run, run.token == token { run.cancellation.cancel() }
+    }
+
     private func nowPlayingInfo() -> (title: String, artist: String?) {
         guard let id = playback.currentItemID ?? claimedItemID, let item = store.item(id) else {
-            return ("cue-tip", nil)
+            return (NowPlayingClaim.defaultName, nil)
         }
         let preview = item.preview
-        return (preview.isEmpty ? "cue-tip" : preview, item.projectName)
+        return (preview.isEmpty ? NowPlayingClaim.defaultName : preview, item.projectName)
     }
 
     /// Without the adapter other media can't be paused, so that setting reads as off; media keys still work.
@@ -268,26 +266,13 @@ final class MediaSessionController {
     }
 }
 
-/// A pause running off the main thread.
+/// An adapter operation running off the main thread: a pause, or the one resume.
 @MainActor
-private final class PauseRun {
+private final class Run<Result: Sendable> {
     let token: Int
     let cancellation: CancellationToken
-    let task: Task<PausedMedia?, Never>
-    init(token: Int, cancellation: CancellationToken, task: Task<PausedMedia?, Never>) {
-        self.token = token
-        self.cancellation = cancellation
-        self.task = task
-    }
-}
-
-/// The one resume running off the main thread.
-@MainActor
-private final class ResumeRun {
-    let token: Int
-    let cancellation: CancellationToken
-    let task: Task<ResumeDecision, Never>
-    init(token: Int, cancellation: CancellationToken, task: Task<ResumeDecision, Never>) {
+    let task: Task<Result, Never>
+    init(token: Int, cancellation: CancellationToken, task: Task<Result, Never>) {
         self.token = token
         self.cancellation = cancellation
         self.task = task

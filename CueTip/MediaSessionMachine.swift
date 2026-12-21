@@ -51,6 +51,21 @@ enum MediaSessionEvent: Equatable {
     case terminate
 }
 
+extension StartPhase {
+    /// The phase a playback event reports; nil for events that are not about playback.
+    init?(_ event: MediaSessionEvent) {
+        switch event {
+        case .loading, .playing: self = .playing
+        case .paused: self = .paused
+        case .ended: self = .ended
+        default: return nil
+        }
+    }
+
+    /// What the claim shows for this phase (an ended phase has no claim of its own and reads as playing).
+    var claimPhase: ClaimPhase { self == .paused ? .paused : .playing }
+}
+
 enum MediaSessionEffect: Equatable {
     case pauseOther(token: Int)
     /// Stops the pause with this token from sending (a pause already sent still reports what it paused).
@@ -96,10 +111,10 @@ struct MediaSessionMachine {
         case .starting(let phase, let carried, let token, let claim):
             switch event {
             case .loading, .playing, .paused:
-                let next: StartPhase = event == .paused ? .paused : .playing
+                guard let next = StartPhase(event) else { return [] }
                 state = .starting(phase: next, carried: carried, token: token, claim: claim)
                 var effects: [MediaSessionEffect] = phase == .ended ? [.cancel(.settle)] : []
-                if claim == .claimed, keys { effects.append(.updateClaim(next == .paused ? .paused : .playing)) }
+                if claim == .claimed, keys { effects.append(.updateClaim(next.claimPhase)) }
                 return effects
             case .ended:
                 state = .starting(phase: .ended, carried: carried, token: token, claim: claim)
@@ -110,7 +125,7 @@ struct MediaSessionMachine {
                 return [.cancelPause(token: token), .cancel(.claimFallback)] + (claim == .claimed ? [.release] : [])
             case .timerFired(.claimFallback) where claim == .notClaimed && phase != .ended:
                 state = .starting(phase: phase, carried: carried, token: token, claim: .claimed)
-                return keys ? [.claim(phase == .paused ? .paused : .playing)] : []
+                return keys ? [.claim(phase.claimPhase)] : []
             case .pauseFinished(let finished, let result) where finished == token:
                 let memory = result ?? carried
                 switch phase {
@@ -119,7 +134,7 @@ struct MediaSessionMachine {
                     state = .settling(paused: memory)
                     return [.cancel(.claimFallback)]
                 case .playing, .paused:
-                    let claimPhase: ClaimPhase = phase == .paused ? .paused : .playing
+                    let claimPhase = phase.claimPhase
                     state = .active(phase: claimPhase, paused: memory)
                     guard keys, claim == .notClaimed else { return [.cancel(.claimFallback)] }
                     return [.cancel(.claimFallback), .claim(claimPhase)]
@@ -130,12 +145,9 @@ struct MediaSessionMachine {
 
         case .abandoning(let carried, let token, let next):
             switch event {
-            case .loading, .playing:
-                state = .abandoning(carried: carried, token: token, next: .playing)
-            case .paused:
-                state = .abandoning(carried: carried, token: token, next: .paused)
-            case .ended:
-                state = .abandoning(carried: carried, token: token, next: .ended)
+            case .loading, .playing, .paused, .ended:
+                guard let phase = StartPhase(event) else { return [] }
+                state = .abandoning(carried: carried, token: token, next: phase)
             case .pauseFinished(let finished, let result) where finished == token:
                 switch next {
                 case .ended:
@@ -147,13 +159,12 @@ struct MediaSessionMachine {
                     }
                     return endSession(carried, settings)
                 case .playing, .paused:
-                    let phase: ClaimPhase = next == .paused ? .paused : .playing
                     if let media = result {
                         // Already paused by the dropped pause, and the new speech wants that.
-                        state = .active(phase: phase, paused: media)
-                        return keys ? [.claim(phase)] : []
+                        state = .active(phase: next.claimPhase, paused: media)
+                        return keys ? [.claim(next.claimPhase)] : []
                     }
-                    return beginSession(carried: carried, settings, phase: phase)
+                    return beginSession(carried: carried, settings, phase: next)
                 }
             default:
                 break
@@ -162,12 +173,10 @@ struct MediaSessionMachine {
 
         case .active(let phase, let memory):
             switch event {
-            case .loading, .playing:
-                state = .active(phase: .playing, paused: memory)
-                return keys ? [.updateClaim(.playing)] : []
-            case .paused:
-                state = .active(phase: .paused, paused: memory)
-                return keys ? [.updateClaim(.paused)] : []
+            case .loading, .playing, .paused:
+                guard let next = StartPhase(event)?.claimPhase else { return [] }
+                state = .active(phase: next, paused: memory)
+                return keys ? [.updateClaim(next)] : []
             case .ended:
                 state = .settling(paused: memory)
                 return [.schedule(.settle, after: Self.settleDelay)]
@@ -179,12 +188,10 @@ struct MediaSessionMachine {
 
         case .settling(let memory):
             switch event {
-            case .loading, .playing:
-                state = .active(phase: .playing, paused: memory)
-                return [.cancel(.settle)] + (keys ? [.updateClaim(.playing)] : [])
-            case .paused:
-                state = .active(phase: .paused, paused: memory)
-                return [.cancel(.settle)] + (keys ? [.updateClaim(.paused)] : [])
+            case .loading, .playing, .paused:
+                guard let next = StartPhase(event)?.claimPhase else { return [] }
+                state = .active(phase: next, paused: memory)
+                return [.cancel(.settle)] + (keys ? [.updateClaim(next)] : [])
             case .timerFired(.settle):
                 return [.release] + endSession(memory, settings)
             case .settingsChanged(let old):
@@ -217,25 +224,19 @@ struct MediaSessionMachine {
                 return []
             }
 
-        case .resumingThenStart(let memory, let token, _):
+        case .resumingThenStart(let memory, let token, let phase):
             switch event {
-            case .loading, .playing:
-                state = .resumingThenStart(memory, token: token, phase: .playing)
-            case .paused:
-                state = .resumingThenStart(memory, token: token, phase: .paused)
-            case .ended:
-                state = .resumingThenStart(memory, token: token, phase: .ended)
+            case .loading, .playing, .paused, .ended:
+                guard let next = StartPhase(event) else { return [] }
+                state = .resumingThenStart(memory, token: token, phase: next)
             case .resumeFinished(let finished) where finished == token:
-                guard case .resumingThenStart(_, _, let phase) = state else { return [] }
                 switch phase {
                 case .ended:
                     // The speech came and went, and the resume may have been cancelled before it sent play: the
                     // media is still owed a resume (the ownership check skips it if it is playing already).
                     return endSession(memory, settings)
-                case .playing:
-                    return beginSession(carried: memory, settings)
-                case .paused:
-                    return beginSession(carried: memory, settings, phase: .paused)
+                case .playing, .paused:
+                    return beginSession(carried: memory, settings, phase: phase)
                 }
             default:
                 break
@@ -253,17 +254,16 @@ struct MediaSessionMachine {
 
     /// Pauses other media first when that is on; claims straight away otherwise.
     private mutating func beginSession(carried: PausedMedia?, _ settings: MediaSessionSettings,
-                                       phase: ClaimPhase = .playing) -> [MediaSessionEffect] {
+                                       phase: StartPhase = .playing) -> [MediaSessionEffect] {
         if settings.pauseOther == .on {
             let token = takeToken()
-            state = .starting(phase: phase == .playing ? .playing : .paused, carried: carried, token: token,
-                              claim: .notClaimed)
+            state = .starting(phase: phase, carried: carried, token: token, claim: .notClaimed)
             let fallback: [MediaSessionEffect] = settings.mediaKeys == .on
                 ? [.schedule(.claimFallback, after: Self.claimFallbackDelay)] : []
             return [.pauseOther(token: token)] + fallback
         }
-        state = .active(phase: phase, paused: carried)
-        return settings.mediaKeys == .on ? [.claim(phase)] : []
+        state = .active(phase: phase.claimPhase, paused: carried)
+        return settings.mediaKeys == .on ? [.claim(phase.claimPhase)] : []
     }
 
     /// Starts the resume delay when cue-tip paused something, else forgets the session.

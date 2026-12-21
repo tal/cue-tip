@@ -13,13 +13,15 @@ final class NowPlayingClaim {
     var onCommand: ((MediaKeyCommand) -> Void)?
 
     private var targets: [(command: MPRemoteCommand, token: Any)] = []
-    private var title = "cue-tip"
-    private var artist = "cue-tip"
+    /// Shown when an item has no title or artist of its own.
+    static let defaultName = "cue-tip"
+
+    private var title = NowPlayingClaim.defaultName
+    private var artist = NowPlayingClaim.defaultName
     private var phase = ClaimPhase.playing
 
     func claim(title: String, artist: String?, phase: ClaimPhase) {
-        self.title = title
-        self.artist = artist ?? "cue-tip"
+        setText(title: title, artist: artist)
         self.phase = phase
         if presence == .released {
             let center = MPRemoteCommandCenter.shared()
@@ -38,6 +40,7 @@ final class NowPlayingClaim {
     }
 
     func update(phase: ClaimPhase) {
+        guard self.phase != phase else { return }
         self.phase = phase
         guard presence == .claimed else { return }
         publish()
@@ -45,10 +48,14 @@ final class NowPlayingClaim {
 
     /// The item changed during an auto-advance chain.
     func update(title: String, artist: String?) {
-        self.title = title
-        self.artist = artist ?? "cue-tip"
+        setText(title: title, artist: artist)
         guard presence == .claimed else { return }
         publish()
+    }
+
+    private func setText(title: String, artist: String?) {
+        self.title = title
+        self.artist = artist ?? Self.defaultName
     }
 
     func release() {

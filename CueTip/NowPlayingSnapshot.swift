@@ -11,16 +11,13 @@ struct NowPlayingSnapshot: Decodable, Equatable, Sendable {
     var contentItemIdentifier: String? = nil
     /// The position as the app reported it, at `timestamp`. Frozen while paused.
     let elapsedTime: Double?
-    /// Present when `get` runs with `--now`: `elapsedTime` projected to the moment of the read.
-    let elapsedTimeNow: Double?
     /// When the app last updated its position, as printed (compared only for equality).
     var timestamp: String? = nil
 
-    var elapsed: Double? { elapsedTimeNow ?? elapsedTime }
 
     private enum CodingKeys: String, CodingKey {
         case bundleIdentifier, parentApplicationBundleIdentifier, processIdentifier, playing, title
-        case contentItemIdentifier, elapsedTime, elapsedTimeNow, timestamp
+        case contentItemIdentifier, elapsedTime, timestamp
     }
 }
 
@@ -34,7 +31,6 @@ extension NowPlayingSnapshot {
         playing = try container.decode(Bool.self, forKey: .playing)
         title = try container.decodeIfPresent(String.self, forKey: .title)
         elapsedTime = try container.decodeIfPresent(Double.self, forKey: .elapsedTime)
-        elapsedTimeNow = try container.decodeIfPresent(Double.self, forKey: .elapsedTimeNow)
         contentItemIdentifier = Self.lenientString(container, .contentItemIdentifier)
         timestamp = Self.lenientString(container, .timestamp)
     }
@@ -56,10 +52,10 @@ enum SnapshotRead: Equatable, Sendable {
 extension NowPlayingSnapshot {
     /// Parses the stdout of `get`: `null` means nothing is playing, a valid object is media, anything else is unreadable.
     static func read(_ data: Data) -> SnapshotRead {
-        guard let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !text.isEmpty else { return .unreadable }
+        let whitespace: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
+        guard !data.allSatisfy(whitespace.contains) else { return .unreadable }
         do {
-            let decoded = try JSONDecoder().decode(NowPlayingSnapshot?.self, from: Data(text.utf8))
+            let decoded = try JSONDecoder().decode(NowPlayingSnapshot?.self, from: data)
             return decoded.map(SnapshotRead.media) ?? .nothingPlaying
         } catch {
             return .unreadable
@@ -91,12 +87,20 @@ struct PausedMedia: Equatable, Sendable {
     }
 }
 
+/// cue-tip's own process and bundle, to tell its Now Playing claim from another app's media.
+struct OwnApp: Sendable {
+    let pid: Int32
+    let bundleID: String?
+
+    static let current = OwnApp(pid: getpid(), bundleID: Bundle.main.bundleIdentifier)
+}
+
 enum MediaIdentity {
     /// Whether the Now Playing entry is cue-tip's own claim.
-    static func isOwn(_ snapshot: NowPlayingSnapshot, ownPID: Int32, ownBundleID: String?) -> Bool {
-        if snapshot.processIdentifier == ownPID { return true }
-        guard let ownBundleID else { return false }
-        return snapshot.bundleIdentifier == ownBundleID || snapshot.parentApplicationBundleIdentifier == ownBundleID
+    static func isOwn(_ snapshot: NowPlayingSnapshot, _ own: OwnApp) -> Bool {
+        if snapshot.processIdentifier == own.pid { return true }
+        guard let bundleID = own.bundleID else { return false }
+        return snapshot.bundleIdentifier == bundleID || snapshot.parentApplicationBundleIdentifier == bundleID
     }
 
     /// Whether `snapshot` is the same process and bundle as `media`.
@@ -112,9 +116,9 @@ enum PauseDecision: Equatable {
     case leaveAlone
 
     /// Pause only another app's media that is playing right now.
-    static func decide(_ read: SnapshotRead, ownPID: Int32, ownBundleID: String?) -> PauseDecision {
+    static func decide(_ read: SnapshotRead, _ own: OwnApp) -> PauseDecision {
         guard case .media(let snapshot) = read, snapshot.playing,
-              !MediaIdentity.isOwn(snapshot, ownPID: ownPID, ownBundleID: ownBundleID) else { return .leaveAlone }
+              !MediaIdentity.isOwn(snapshot, own) else { return .leaveAlone }
         return .pause(snapshot)
     }
 }
@@ -160,14 +164,14 @@ enum ResumeDecision: Equatable {
 
     /// Resume only the very media cue-tip paused: same process, paused, same media identity, and the paused position
     /// where cue-tip's pause left it. Anything ambiguous is not resumed.
-    static func decide(_ paused: PausedMedia, _ read: SnapshotRead, ownPID: Int32, ownBundleID: String?) -> ResumeDecision {
+    static func decide(_ paused: PausedMedia, _ read: SnapshotRead, _ own: OwnApp) -> ResumeDecision {
         let snapshot: NowPlayingSnapshot
         switch read {
         case .nothingPlaying: return .nothingPlaying
         case .unreadable: return .unreadable
         case .media(let media): snapshot = media
         }
-        if MediaIdentity.isOwn(snapshot, ownPID: ownPID, ownBundleID: ownBundleID) { return .ownClaimStillShowing }
+        if MediaIdentity.isOwn(snapshot, own) { return .ownClaimStillShowing }
         guard MediaIdentity.isSameApp(snapshot, as: paused) else { return .notTheSameApp }
         guard !snapshot.playing else { return .notPaused }
 

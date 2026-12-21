@@ -6,13 +6,14 @@ import Foundation
 enum MediaSessionTests {
     static let ownPID: Int32 = 100
     static let ownBundle = "by.tal.cue-tip"
+    static let own = OwnApp(pid: ownPID, bundleID: ownBundle)
     static let spotify = NowPlayingSnapshot(bundleIdentifier: "com.spotify.client", parentApplicationBundleIdentifier: nil,
                                             processIdentifier: 200, playing: true, title: "Song",
-                                            elapsedTime: 40, elapsedTimeNow: 41, timestamp: "t1")
+                                            elapsedTime: 40, timestamp: "t1")
     /// What cue-tip remembers: the snapshot read after the pause (paused, position frozen).
     static let memory = PausedMedia(NowPlayingSnapshot(bundleIdentifier: "com.spotify.client",
         parentApplicationBundleIdentifier: nil, processIdentifier: 200, playing: false, title: "Song",
-        elapsedTime: 40, elapsedTimeNow: 40, timestamp: "t1"))
+        elapsedTime: 40, timestamp: "t1"))
     static let defaults = MediaSessionSettings(mediaKeys: .on, pauseOther: .on, resumeDelay: .seconds1)
 
     static func main() {
@@ -44,18 +45,18 @@ enum MediaSessionTests {
         precondition(NowPlayingSnapshot.read(Data("null\n".utf8)) == .nothingPlaying)
         let full = """
         {"bundleIdentifier":"com.spotify.client","processIdentifier":200,"playing":true,"title":"Song",
-         "artist":"Band","elapsedTime":40.5,"elapsedTimeNow":41.25,"duration":200,"timestamp":"2026-12-20T10:00:00Z",
+         "artist":"Band","elapsedTime":40.5,"duration":200,"timestamp":"2026-12-20T10:00:00Z",
          "supportedCommands":[0,1,2],"playbackRate":1,"contentItemIdentifier":"item-9"}
         """
         guard case .media(let snapshot) = NowPlayingSnapshot.read(Data(full.utf8)) else { preconditionFailure("full") }
         precondition(snapshot.bundleIdentifier == "com.spotify.client")
         precondition(snapshot.processIdentifier == 200 && snapshot.playing && snapshot.title == "Song")
         precondition(snapshot.contentItemIdentifier == "item-9" && snapshot.timestamp == "2026-12-20T10:00:00Z")
-        precondition(snapshot.elapsed == 41.25 && snapshot.parentApplicationBundleIdentifier == nil)
+        precondition(snapshot.elapsedTime == 40.5 && snapshot.parentApplicationBundleIdentifier == nil)
 
         let noTitle = #"{"bundleIdentifier":"org.videolan.vlc","processIdentifier":3,"playing":false}"#
         guard case .media(let untitled) = NowPlayingSnapshot.read(Data(noTitle.utf8)) else { preconditionFailure("title") }
-        precondition(untitled.title == nil && untitled.elapsed == nil)
+        precondition(untitled.title == nil && untitled.elapsedTime == nil)
 
         // An identifier of an unexpected type reads as absent; the rest still decodes.
         let odd = #"{"processIdentifier":3,"playing":false,"contentItemIdentifier":["x"],"timestamp":12.5}"#
@@ -69,17 +70,16 @@ enum MediaSessionTests {
 
     // MARK: Decisions
 
-    /// A paused app's snapshot: the raw position is frozen, so `elapsedTimeNow` equals it.
     static func snapshot(pid: Int32 = 200, bundle: String? = "com.spotify.client", parent: String? = nil,
                          playing: Bool, title: String? = "Song", id: String? = nil, position: Double? = 40,
                          timestamp: String? = "t1") -> NowPlayingSnapshot {
         NowPlayingSnapshot(bundleIdentifier: bundle, parentApplicationBundleIdentifier: parent, processIdentifier: pid,
                            playing: playing, title: title, contentItemIdentifier: id, elapsedTime: position,
-                           elapsedTimeNow: position, timestamp: timestamp)
+                           timestamp: timestamp)
     }
 
     static func pause(_ read: SnapshotRead) -> PauseDecision {
-        PauseDecision.decide(read, ownPID: ownPID, ownBundleID: ownBundle)
+        PauseDecision.decide(read, own)
     }
 
     static func pauseDecision() {
@@ -99,7 +99,7 @@ enum MediaSessionTests {
     }
 
     static func resume(_ paused: PausedMedia, _ read: SnapshotRead) -> ResumeDecision {
-        ResumeDecision.decide(paused, read, ownPID: ownPID, ownBundleID: ownBundle)
+        ResumeDecision.decide(paused, read, own)
     }
 
     static func resumeDecision() {
@@ -141,11 +141,6 @@ enum MediaSessionTests {
         let blank = PausedMedia(snapshot(playing: false, title: nil, position: nil, timestamp: nil))
         precondition(resume(blank, .media(snapshot(playing: false, title: nil, position: nil, timestamp: nil))) == .ambiguous)
         precondition(resume(.media(snapshot(playing: false, position: nil, timestamp: nil))) == .ambiguous)
-        // The raw position decides, not the clock-extrapolated one.
-        let extrapolated = NowPlayingSnapshot(bundleIdentifier: "com.spotify.client", parentApplicationBundleIdentifier: nil,
-                                              processIdentifier: 200, playing: false, title: "Song",
-                                              elapsedTime: 40, elapsedTimeNow: 400, timestamp: "t1")
-        precondition(resume(.media(extrapolated)) == .resume)
     }
 
     static func pauseConfirmation() {
@@ -170,19 +165,18 @@ enum MediaSessionTests {
     }
 
     static func fullSession() {
-        for ending in ["stop", "skip", "failure", "natural finish"] {
-            var m = MediaSessionMachine()
-            // The pause starts as soon as the item is loading, before any audio.
-            expect(&m, .loading, [.pauseOther(token: 1), fallback])
-            expect(&m, .pauseFinished(token: 1, memory), [.cancel(.claimFallback), .claim(.playing)])
-            precondition(m.state == .active(phase: .playing, paused: memory), ending)
-            expect(&m, .playing, [.updateClaim(.playing)])
-            expect(&m, .ended, [.schedule(.settle, after: 0.5)])
-            expect(&m, .timerFired(.settle), [.release, .schedule(.resume, after: 1)])
-            expect(&m, .timerFired(.resume), [.resumeOther(memory, token: 2)])
-            expect(&m, .resumeFinished(token: 2), [])
-            precondition(m.state == .inactive)
-        }
+        // The pause starts as soon as the item is loading, before any audio. However the speech ends (stop, skip,
+        // failure, natural finish) the machine sees the same `.ended`.
+        var full = MediaSessionMachine()
+        expect(&full, .loading, [.pauseOther(token: 1), fallback])
+        expect(&full, .pauseFinished(token: 1, memory), [.cancel(.claimFallback), .claim(.playing)])
+        precondition(full.state == .active(phase: .playing, paused: memory))
+        expect(&full, .playing, [.updateClaim(.playing)])
+        expect(&full, .ended, [.schedule(.settle, after: 0.5)])
+        expect(&full, .timerFired(.settle), [.release, .schedule(.resume, after: 1)])
+        expect(&full, .timerFired(.resume), [.resumeOther(memory, token: 2)])
+        expect(&full, .resumeFinished(token: 2), [])
+        precondition(full.state == .inactive)
         // Nothing was paused: the session ends without a resume.
         var m = MediaSessionMachine()
         _ = m.handle(.loading, settings: defaults)
@@ -271,7 +265,7 @@ enum MediaSessionTests {
     }
 
     static func loadingDuringDelay() {
-        // No separate holding state any more: loading starts the next session, and its end starts the delay again.
+        // Loading starts the next session, and its end starts the delay again.
         var m = waiting()
         expect(&m, .loading, [.cancel(.resume), .pauseOther(token: 2), fallback])
         expect(&m, .ended, [.schedule(.settle, after: 0.5)])
