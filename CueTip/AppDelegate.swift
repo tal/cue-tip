@@ -37,8 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    /// Opening the app again while it runs (Dock, Finder, Spotlight, `open`) brings up the history and settings window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        coordinator?.bar.show(reason: .relaunch)
+        coordinator?.openMainWindow()
         return false
     }
 

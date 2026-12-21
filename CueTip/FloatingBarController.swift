@@ -3,7 +3,7 @@ import os
 
 private let flickLog = Logger(subsystem: "cue-tip", category: "flick")
 
-enum FloatingBarReason: Equatable { case playback, hotkey, relaunch }
+enum FloatingBarReason: Equatable { case playback, hotkey }
 enum FloatingBarVisibility: Equatable { case hidden, visible(FloatingBarReason) }
 
 /// How long the reading pane stays open after it finishes reading before it collapses to its header strip.
@@ -254,7 +254,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         case .visible(.playback):
             if reason != .playback { visibility = .visible(reason) }
             panel.orderFrontRegardless()
-        case .visible(.hotkey), .visible(.relaunch):
+        case .visible(.hotkey):
             panel.orderFrontRegardless()
         }
     }

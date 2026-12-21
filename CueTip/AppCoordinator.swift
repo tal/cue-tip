@@ -99,7 +99,7 @@ final class AppCoordinator {
 
     /// A second process (e.g. the binary run directly, bypassing LaunchServices) would add a
     /// duplicate status item and fail to register hotkeys. Ask the running instance to reopen
-    /// (which shows its floating bar, as a relaunch should) and quit this one.
+    /// (which opens its history and settings window, as a relaunch should) and quit this one.
     private func handOffToRunningInstance() {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let others = Bundle.main.bundleIdentifier.map {
