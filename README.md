@@ -1,6 +1,6 @@
 # cue-tip
 
-A macOS menu bar app that reads Claude Code replies, selections and clipboard text aloud. Requires macOS 14 or later and Xcode 15 or later.
+A macOS menu bar app that reads Claude Code and Codex replies, selections and clipboard text aloud. Requires macOS 14 or later and Xcode 15 or later.
 
 ## Build and run
 
@@ -36,8 +36,9 @@ Reading-text controls on the same panel:
 | Text size (pt) | 14–30 (17) | Avenir Next size, with the font’s natural line height |
 | Upcoming opacity | 0.4–1 (0.74) | White opacity of words not yet spoken |
 | Glow strength | 0–2 (1) | Glow behind the current word, in the highlight color (only while playing) |
-| Wiper arc (pt) | 0–32 (16) | Curve of the line wiper's leading edge |
-| Line wiper | On / Off (On) | Off clears each word at once, with no moving ridge (as under Reduce Motion) |
+| Wiper arc (pt) | 0–32 (16) | How much the squeegee's sweep bows across the pane. It swings on an arm pivoted far below the glass, so more arc means a shorter arm and a blade that leans more at the edges; 0 is a straight, upright pull. The wiped strip always stays on the spoken line plus a 7pt margin |
+| Wiper lead (pt) | −24–24 (5) | How far the squeegee runs ahead of the spoken point |
+| Line wiper | On / Off (On) | Off clears each word at once, with no moving squeegee or water (as under Reduce Motion) |
 
 Response-card controls on the same panel:
 
@@ -76,7 +77,7 @@ To remove a saved key, clear its field and click **Remove**. For an empty field,
 
 Each queued response gets a card of the reading pane's rainy glass that slides in already tucked at the right edge of the reading pane's screen. Hover or focus a card to widen it and preview as many lines as fit at its fixed height. Click the card to open the full response in the reading pane.
 
-- The stack shows up to six cards, with up to three of the newest waiting turns per project. Cards fade out 45 seconds after their responses arrive by default. Change this in **Settings → Playback → Keep Response Cards On Screen** (15 seconds to 15 minutes, or until opened). Changes apply immediately, including to cards already showing. The countdown pauses while the Mac is locked or asleep. The responses stay in History.
+- The stack shows up to six cards, with up to three of the newest waiting turns per project. Cards fade out 45 seconds after their responses arrive by default. Change this in **Settings → Notifications → Keep Response Cards On Screen** (15 seconds to 15 minutes, or until opened). Changes apply immediately, including to cards already showing. The countdown pauses while the Mac is locked or asleep. The responses stay in History.
 - The Glass and Background controls in the tuning panel apply to the cards as well as the pane. Waiting cards are fogged; the fog clears from a card while it is open. Cards show a still frame of the rain; they redraw only while their fog clears or returns. Dragging does not wipe a card. Without Metal, cards use a plain tinted blur.
 - The outer band uses the project colour. The inner band cycles through pink, blue and green for successive turns within each project. The expanded card also shows the project name, thread label and reading time. The project is the main checkout a session runs in, so a session in a linked git worktree (for example `claude-worktrees/eager-spence-1dede3`) shows and groups under its repo’s name.
 - Clicking a card loads that response into the reading pane and plays it. A finished item's card leaves the stack; the item stays in History.
@@ -90,14 +91,14 @@ Each queued response gets a card of the reading pane's rainy glass that slides i
 
 ## History
 
-**Open cue-tip…** in the menu bar menu opens the History window. Its sidebar has **History** at the top (with the unread count) and **Settings** at the bottom. History lists everything cue-tip has received (Claude turns, selections, clipboard and pasted text) in one flat list, newest first, on the right.
+**Open cue-tip…** in the menu bar menu opens the History window. Its sidebar has **History** at the top (with the unread count) and **Settings** at the bottom. History lists everything cue-tip has received (Claude and Codex turns, selections, clipboard and pasted text) in one flat list, newest first, on the right.
 
 - History is saved to `~/Library/Application Support/by.tal.cue-tip/history.json` and kept across launches until you remove items. If the file can't be read, cue-tip moves it aside as `history.unreadable-<time>.json` and starts empty.
 - Anything you have started counts as read, whether you finished it or paused partway. Read rows are dimmed. Unread rows have an accent dot; paused rows a small pause glyph.
 - Click a row to play it in voices-in-my-head, which shows the text. Click the playing row again to pause it, and once more to resume. Arrow keys only move the selection; Return plays it, Delete removes it. Right-click for **Play**, **Play from Start**, **Full Rewrite / Summary**, **Speakable / Original Text**, **Retry Rewrite** (or **Rewrite with Claude**), **Copy Text**, **Mark as Read / Unread** and **Remove from History**.
 - Items from earlier launches don't get response cards, and Auto-Advance skips them. A rewrite still in progress at quit shows as failed with **Retry**.
 - **Paste text to listen to** is a full-width box above the list. **Add** (⌘↩) adds it. With **Make speakable with Claude** checked, the text goes through the Speakable rewrite like everything else. Unchecked, it is read with its formatting removed. Saved in `UserDefaults` as `history.pasteRewrite`.
-- **Settings** at the bottom of the sidebar swaps the right side for the Speech, Playback and Key Bindings panes. There is no separate Settings window: **Settings…** (⌘,) opens this window on Settings.
+- **Settings** at the bottom of the sidebar swaps the right side for the Speech, Playback, Notifications, Key Bindings and Updates panes. There is no separate Settings window: **Settings…** (⌘,) opens this window on Settings.
 
 ## Menu bar
 
@@ -108,6 +109,8 @@ Each queued response gets a card of the reading pane's rainy glass that slides i
 | Stop | Stops and restores the item's previous state |
 | Read Clipboard / Read Selection | Enqueues the text and plays it at once |
 | Show / Hide voices-in-my-head | Toggles the floating bar. The title follows whether it is showing. |
+| Update Available: 0.2.0 (build 9)… | Shown at the top while an update waits. Opens the Software Update window. The menu bar icon becomes `arrow.down.circle` meanwhile, except while something is being read. |
+| Check for Updates… | Asks GitHub now and shows the answer. Also in the app menu. |
 
 **Settings → Speech** starts with the speech models, grouped by where they run, each with its status (such as Ready, Needs API Key or Needs Download). The section below shows only what the selected model uses: its key or download, and its voice. **Settings → Playback** has the rest.
 
@@ -207,6 +210,15 @@ The plugin ships inside the app (`Contents/Resources/plugins`) and has no versio
 - Try the source checkout for one session: `claude --plugin-dir /path/to/cue-tip/plugins/yapsody`
 - Validate: `claude plugin validate /path/to/cue-tip/plugins/yapsody`
 
+## Codex plugin (`yapsody`)
+
+The same plugin works in Codex: finished turns (`Stop`), approval requests (`PermissionRequest`) and questions (`PreToolUse` on `request_user_input`). The cards use the same raindrop colours as Claude Code's. The hooks only report; they never answer an approval.
+
+- On launch the app registers the plugin with the `codex` CLI (`plugin marketplace add`, then `plugin add yapsody@tal-local`). It does this once per user, so uninstalling it in Codex sticks. If the app moves, it updates the marketplace's path. To redo the registration: `defaults delete by.tal.cue-tip yapsodyCodexRegistration` and relaunch.
+- **One manual step:** Codex skips new hooks until you trust them. Start a new Codex session, run `/hooks` and trust the three yapsody hooks.
+- Codex runs a cached copy of `hooks/codex.json`, but its commands call `forward.sh` through the app's link, so script changes arrive with the app and need no new review. After changing `codex.json` itself, run `codex plugin add yapsody@tal-local` and trust the hooks again.
+- By hand, if the app didn't find `codex`: `codex plugin marketplace add ~/Library/Application\ Support/CueTip/plugins && codex plugin add yapsody@tal-local`
+
 ## Why the sandbox is off
 
 The app is not sandboxed (`ENABLE_APP_SANDBOX = NO`), and the helper has no entitlements.
@@ -242,6 +254,37 @@ git push origin origin/main:release
 - Tag: `v<MARKETING_VERSION>-build.<run number>`, for example `v0.1.0-build.7`. The run number is the Release workflow's `github.run_number`.
 - The same run number is set as `CURRENT_PROJECT_VERSION` (`CFBundleVersion`) at build time. The project file keeps `1`.
 - Release notes are written by `scripts/release-notes.sh` from the commits since the previous `v*-build.*` tag (all commits for the first release). It asks `claude-haiku-5-5` through the Anthropic Messages API for a summary. Without a key, or if the call fails, the notes are the list of commit subjects. Try it locally with `scripts/release-notes.sh "<previous tag or empty>" v0.1.0-build.0`. `RELEASE_NOTES_MODE=commits` skips the API.
+
+### Auto-update
+
+cue-tip updates itself from this repo's GitHub Releases. It needs no Sparkle, appcast, signing key or extra secret.
+
+- **Checking.** cue-tip makes one unauthenticated `GET https://api.github.com/repos/tal/cue-tip/releases/latest` 15 s after launch and then about every 24 hours (± 1 h). It sends the ETag from the last answer, so an unchanged release returns 304. A 403/429 answer stops checks until `Retry-After` or `X-RateLimit-Reset` (one hour without either, one day at most). **Settings → Updates → Check for Updates: Manually** turns the automatic checks off. Automatic checks fail silently; **Check for Updates…** shows any error.
+- **Prompt.** A newer release opens the **Software Update** window once per release. If something is being read, the window waits until reading stops. It shows the release notes as plain text, with **Install and Relaunch**, **Later** and **Skip This Version**. Skipping only hides that release from automatic checks.
+- **Install.** cue-tip downloads `cue-tip-macOS-universal.zip`, following redirects to GitHub hosts only, over HTTPS and up to 300 MB. It then checks the size and the SHA-256 (GitHub's asset `digest`, else the `.sha256` asset). It unzips with `ditto` into a folder on the app's own volume. The archive must hold exactly one `cue-tip.app`. The unzipped copy must then pass these checks:
+  - Its bundle ID is `by.tal.cue-tip`.
+  - Its version and build equal the tag and are newer than the running ones.
+  - It meets the Developer ID requirement (team `54JQ6X759W`, all architectures, nested code including the speech helper, revocation checked) and the running app's designated requirement.
+  - `spctl --assess` accepts it.
+
+  If every check passes, cue-tip swaps that same copy in place of the running bundle (`renamex_np` with `RENAME_SWAP`) and quits. A small detached `sh` script waits for the old process to exit and opens the new app, which deletes the old bundle when it starts.
+- **Contract with `release.yml`.** The tag stays `v<MARKETING_VERSION>-build.<run number>`, the asset name stays `cue-tip-macOS-universal.zip` with a `.sha256` next to it, and `cue-tip.app` sits at the top of the zip. `MARKETING_VERSION` must be dotted numbers only (no `-beta`): the workflow fails otherwise, and also when the build number isn't above the previous release's. A **Verify zip as the updater will** step runs the same checks as the app before publishing. Prereleases and drafts are never offered, because `releases/latest` skips them.
+- **Development builds never install themselves.** A copy not signed with cue-tip's Developer ID (Debug, ad-hoc or the unsigned CI build) checks and prompts, but **Download from GitHub** opens the release page. The signature decides, not `CFBundleVersion`, because a Debug build and the real `v0.1.0-build.1` both say build 1. No setting or environment variable relaxes the checks.
+- **Where it can install.** cue-tip has to be in a writable folder and not translocated (opened straight from Downloads with quarantine on). Otherwise, Settings and the window explain why and offer the release page. It never asks for an administrator password.
+- **After relaunch.** Settings → Updates says "Updated to …", or that the update did not complete. There is no automatic rollback: if a new build won't start, download the previous one from the release page.
+- **Bootstrapping.** `v0.1.0-build.1` has no updater. Install the first release that has one by hand. The install path is only proven once a second updater release ships.
+
+To try the prompt in a Debug build, quit any running cue-tip (a second copy hands off to it and quits), then:
+
+```sh
+CUETIP_UPDATE_PRETEND_VERSION=0.0.1-build.0 build/Build/Products/Debug/cue-tip.app/Contents/MacOS/cue-tip
+```
+
+The variable only works in Debug builds and only changes the version that checks compare against. The window appears about 15 s after launch, and **Download from GitHub** opens the release page. To show it again, run `defaults delete by.tal.cue-tip updates.promptedTag`. The tests for version parsing, release decoding and asset selection run without Xcode:
+
+```sh
+swiftc CueTip/Update/ReleaseVersion.swift CueTip/Update/GitHubRelease.swift Tests/UpdateVersionTests.swift -o /tmp/cue-tip-update-tests && /tmp/cue-tip-update-tests
+```
 
 ### Secrets
 

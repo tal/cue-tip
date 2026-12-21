@@ -1,0 +1,38 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/Library/Application Support/CueTip/plugins/yapsody/scripts/forward.sh\"; [ -f \"$f\" ] || f=\"${PLUGIN_ROOT}/scripts/forward.sh\"; bash \"$f\" codex",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/Library/Application Support/CueTip/plugins/yapsody/scripts/forward.sh\"; [ -f \"$f\" ] || f=\"${PLUGIN_ROOT}/scripts/forward.sh\"; bash \"$f\" codex",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^request_user_input$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/Library/Application Support/CueTip/plugins/yapsody/scripts/forward.sh\"; [ -f \"$f\" ] || f=\"${PLUGIN_ROOT}/scripts/forward.sh\"; bash \"$f\" codex",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "tal-local",
+  "interface": { "displayName": "cue-tip" },
+  "plugins": [
+    {
+      "name": "yapsody",
+      "source": { "source": "local", "path": "./yapsody" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

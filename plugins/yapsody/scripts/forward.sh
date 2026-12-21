@@ -1,10 +1,12 @@
 #!/bin/bash
-# yapsody hooks: forwards to the cue-tip app over a Unix socket, tagged with the hook that fired:
-#   Stop                          -> "stop":       the last assistant message
+# yapsody hooks: forwards to the cue-tip app over a Unix socket, tagged with the agent and the hook that fired.
+# Usage: forward.sh [claude-code|codex]   (default claude-code; hook input JSON on stdin)
+#   Stop                           -> "stop":       the last assistant message
 #   Notification permission_prompt -> "permission": the notification text ("Claude needs your permission to use Bash")
-#   PreToolUse AskUserQuestion    -> "question":   the questions and their options
+#   PermissionRequest (Codex)      -> "permission": the reason Codex gives, else the command or tool name
+#   PreToolUse AskUserQuestion, or request_user_input (Codex) -> "question": the questions and their options
 # Subagents are skipped. Anything else is ignored.
-# Never fails the Claude turn: always exits 0 and prints nothing.
+# Never fails the turn or answers an approval: always exits 0 and prints nothing.
 exec 2>/dev/null
 /usr/bin/perl -MJSON::PP -MSocket -MPOSIX -e '
 use strict; use warnings;
@@ -12,6 +14,7 @@ $SIG{ALRM} = sub { exit 0 };
 $SIG{PIPE} = "IGNORE";
 alarm 1;
 
+my $source = ($ARGV[0] // "") eq "codex" ? "codex" : "claude-code";
 my $raw = do { local $/; <STDIN> };
 my $in = eval { decode_json($raw // "") };
 exit 0 if !$in || ref($in) ne "HASH";
@@ -29,8 +32,24 @@ if ($event eq "Stop") {
   exit 0 unless str($in->{notification_type}) eq "permission_prompt";
   $hook = "permission";
   $text = str($in->{message});
+} elsif ($event eq "PermissionRequest") {
+  exit 0 unless $source eq "codex";   # Claude Code sends Notification for these
+  $hook = "permission";
+  my $input = ref($in->{tool_input}) eq "HASH" ? $in->{tool_input} : {};
+  my $tool = str($in->{tool_name});
+  my $reason = str($input->{description});
+  my $command = $tool eq "Bash" ? str($input->{command}) : "";
+  if ($reason =~ /\S/) {
+    $text = "Codex needs your permission: $reason";
+  } elsif ($command =~ /\S/) {
+    $text = "Codex needs your permission to run: $command";
+  } elsif ($tool eq "apply_patch") {
+    $text = "Codex needs your permission to edit files";
+  } else {
+    $text = "Codex needs your permission to use " . ($tool =~ /\S/ ? $tool : "a tool");
+  }
 } elsif ($event eq "PreToolUse") {
-  exit 0 unless str($in->{tool_name}) eq "AskUserQuestion";
+  exit 0 unless str($in->{tool_name}) eq ($source eq "codex" ? "request_user_input" : "AskUserQuestion");
   $hook = "question";
   my $qs = ref($in->{tool_input}) eq "HASH" ? $in->{tool_input}{questions} : undef;
   exit 0 unless ref($qs) eq "ARRAY";
@@ -68,12 +87,15 @@ for (1 .. 8) {
   }
   my $t = $bytes;
   utf8::decode($t);
+  # The hook cwd is wherever the shell has cd-ed to (e.g. a scratchpad), so prefer the
+  # directory Claude Code was launched in.
+  my $launch = $source eq "claude-code" ? ($ENV{CLAUDE_PROJECT_DIR} // "") : "";
   my $msg = {
     version         => 1,
-    source          => "claude-code",
+    source          => $source,
     hook            => $hook,
     session_id      => $in->{session_id},
-    project_dir     => $in->{cwd},
+    project_dir     => (length $launch ? $launch : $in->{cwd}),
     transcript_path => $in->{transcript_path},
     text            => $t,
     created_at      => strftime("%Y-%m-%dT%H:%M:%SZ", gmtime),
@@ -112,5 +134,5 @@ for my $p (@paths) {
   last;
 }
 exit 0;
-' 
+' -- "${1:-}"
 exit 0

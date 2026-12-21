@@ -32,15 +32,19 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that keeps a history of text
 
 ## Components
 
-### 1. yapsody (Claude Code plugin)
+### 1. yapsody (Claude Code and Codex plugin)
 
-- Ships as a Claude Code plugin. One script (`scripts/forward.sh`) handles three hooks and tags each message with `hook`:
+- Ships as a Claude Code plugin and a Codex plugin (`hooks/hooks.json` and `hooks/codex.json`). One script (`scripts/forward.sh`) handles their hooks and tags each message with `hook`:
 
 | Hook | `hook` | `text` |
 | --- | --- | --- |
 | `Stop` | `stop` | the last assistant message |
 | `Notification`, `permission_prompt` only | `permission` | the notification message, e.g. "Claude needs your permission to use Bash" |
 | `PreToolUse`, `AskUserQuestion` only | `question` | each question followed by "Options: A, B, or C." |
+| `PermissionRequest` (Codex) | `permission` | "Codex needs your permission" with the reason, else the command or tool |
+| `PreToolUse`, `request_user_input` only (Codex) | `question` | as for `AskUserQuestion` |
+
+- `source` is `claude-code` or `codex`.
 
 - Anything from a subagent (`agent_id` set) is not queued.
 - The hook reads the hook input JSON and writes one JSON line to the socket. The card's raindrop is coloured by `hook` (amber, coral, pink).
@@ -72,7 +76,7 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that keeps a history of text
 ### 3. History
 
 ```swift
-enum ItemSource { case claudeCode, selection, clipboard, paste }
+enum ItemSource { case claudeCode, codex, selection, clipboard, paste }
 enum RewriteMode { case full, summary }
 enum RewriteState { case pending, ready, failed }
 enum PlayState { case unplayed, playing, paused, played }

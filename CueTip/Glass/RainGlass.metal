@@ -41,14 +41,15 @@
 // * Drop shadow. Not drawn here; the macOS window shadow is used instead.
 // * Corners. Layer cornerRadius clipping plus rounded-box SDF coverage here (AA'd).
 // * Rebead. The mockup decays an RGBA8 mask in 1/255 steps; WipeMask.metal decays an
-//   r16Float mask continuously by dt/rebeadSeconds. Same look through ss(.12,.75).
+//   rg16Float mask continuously by dt/rebeadSeconds. Same look through ss(.12,.75).
 // * Units. All mockup px constants are treated as points; [[position]] is divided by the
 //   backing scale.
 // * Word glow and wiper ridge are driven by the reading pane (wordMode / wiperMode). They are
 //   off whenever no reading provider is installed, so the glass then looks exactly like phase 1.
-//   Glow is multiplied by glowStrength; the wiper edge is a straight, slightly leaning squeegee line (mockup had a 16pt arc); its lean is a tunable.
-// * Dark line. The mockup draws it 3.5pt AHEAD of the ridge (unwiped side). The spec wins here:
-//   it sits 3.5pt BEHIND the ridge, on the freshly wiped side.
+//   Glow is multiplied by glowStrength.
+// * Wiper. The mockup's arced edge with a glowing ridge is replaced by a squeegee on a long arm (wiperSpace): a thin
+//   rubber lip pushing a roll of water that swallows the beads it reaches and grows along the line, shaded like a
+//   bead. What slips past it (streaks, water off the blade's ends, drips) is the mask's g channel, shaded by its slope.
 // * sweepMode has no visual here (it only affects the mask) and stays off.
 // ---------------------------------------------------------------------------------------
 
@@ -115,7 +116,8 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     }
 
     float2 uv = float2(q.x / paneW, 1.0 - q.y / paneH);   // texture row 0 is the top
-    float clear = wipeMask.sample(maskSampler, uv).r;
+    float2 wiped = wipeMask.sample(maskSampler, uv).rg;
+    float clear = wiped.r;
     float clearS = ss(0.12, 0.75, clear);
 
     float smoked = (u.transparencyMode == GLASS_TRANSPARENCY_SMOKED) ? 1.0 : 0.0;
@@ -166,6 +168,36 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     }
     m *= 1.0 - clearS;
 
+    // ---- 4b. The squeegee's roll of water: one long bead lying along the front of the blade ----
+    float lip = 0.0;
+    float glint = 0.0;
+    if (u.wiperMode == GLASS_FEATURE_ON) {
+        float2 b = wiperSpace(q, u.lineRect, u.wiperX, paneW, u.wiperArc);
+        float2 ends = wiperEnds(u.lineRect, u.wiperX, paneW, u.wiperArc);
+        float mid = 0.5 * (ends.x + ends.y);
+        float halfSpan = 0.5 * (ends.y - ends.x);
+        float load = wiperLoad(u.wiperX, u.lineStartX, paneW, u.wetness);
+        float low = clamp((mid - b.y) / max(halfSpan, 1.0), -1.0, 1.0);       // gravity: fatter at the lower end
+        float wobble = vnoise(float2(b.y / 6.0 + t * 1.5, u.wiperX / 22.0));
+        // half width; on dry glass the roll shrinks away
+        float roll = (1.6 + 3.2 * load) * (0.65 + 0.7 * wobble) * (1.0 + 0.35 * low) * ss(0.0, 0.25, u.wetness);
+        if (roll > 0.05) {
+            float2 d = float2(b.x - roll, b.y - clamp(b.y, ends.x + roll, max(ends.y - roll, ends.x + roll)));
+            float rl = length(d) / roll;
+            float rm = ss(1.0, 0.82, rl);
+            if (rm > m) {
+                m = rm;
+                n = d / roll;
+                l = min(rl, 1.0);
+            }
+            // light caught along the roll, broken up by its wobble and fading at its rounded ends
+            float u0 = (d.x / roll + 0.30) / 0.20;
+            glint = exp(-u0 * u0) * ss(1.0, 0.5, rl) * (0.35 + 0.65 * wobble) * (0.4 + 0.6 * load);
+        }
+        lip = ss(ends.x - 1.0, ends.x + 1.0, b.y) * ss(ends.y + 1.0, ends.y - 1.0, b.y)
+            * ss(-2.2, -1.4, b.x) * ss(0.6, -0.2, b.x);
+    }
+
     // ---- 5. Affine glass: col = soft*K + C ----
     float tintK = 1.0 - u.tint;               // mockup: soft*.74
     float K = tintK;
@@ -182,12 +214,7 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
     float fog = u.fog * (1.0 - clearS) * (1.0 - trail);
     // Mockup: step(.62, h12(floor(q/2.6))) — hard 2.6pt cells, which show as 5px blocks on
     // Retina. Here: bilinearly smoothed value noise at 1.3pt with a soft threshold.
-    float2 mp = q / 1.3;
-    float2 mi = floor(mp);
-    float2 mf = mp - mi;
-    mf = mf * mf * (3.0 - 2.0 * mf);
-    float mn = mix(mix(h12(mi), h12(mi + float2(1.0, 0.0)), mf.x),
-                   mix(h12(mi + float2(0.0, 1.0)), h12(mi + float2(1.0, 1.0)), mf.x), mf.y);
+    float mn = vnoise(q / 1.3);
     float mist = smoothstep(0.42, 0.72, mn) * 0.5 + 0.5;
     float f = fog * 0.45 * mist;
     K = mix(K, 0.55, f);
@@ -226,27 +253,28 @@ fragment float4 glassFragment(GlassVertexOut in            [[stage_in]],
         C = mix(C, float3(seenC), a);
     }
 
+    // water the wiper left behind, lit by its slope: bright where it faces the light, dark where it turns away
+    if (wiped.g > 0.004) {
+        float2 px = float2(1.0 / paneW, 1.0 / paneH);
+        float gx = wipeMask.sample(maskSampler, uv + float2(px.x, 0.0)).g - wipeMask.sample(maskSampler, uv - float2(px.x, 0.0)).g;
+        float gy = wipeMask.sample(maskSampler, uv - float2(0.0, px.y)).g - wipeMask.sample(maskSampler, uv + float2(0.0, px.y)).g;
+        float facing = dot(float2(gx, gy), normalize(float2(0.35, -0.55)));   // slope towards the light, up-left
+        float h = ss(0.0, 0.6, wiped.g);
+        K *= 1.0 - clamp(0.16 * h + 0.45 * max(-facing, 0.0), 0.0, 0.6);
+        C += max(facing, 0.0) * 0.16 + h * 0.015;
+    }
+
+    // the blade's rubber lip
+    K *= 1.0 - 0.42 * lip;
+    C *= 1.0 - 0.42 * lip;
+    C += glint * 0.20;
+
     // ---- 7. Reading features (off unless the reading pane supplies a word / line) ----
     // current word: bokeh in the highlight colour behind it, like a traffic light through the glass
     if (u.wordMode == GLASS_FEATURE_ON) {
         float sw = sdRB(q - (u.wordRect.xy + u.wordRect.zw * 0.5), u.wordRect.zw * 0.5 + float2(4.0, 0.0), 9.0);
         C += (u.glowColor.rgb * exp(-max(sw, 0.0) / 16.0) * 0.26
             + mix(u.glowColor.rgb, float3(1.0), 0.15) * ss(2.0, -6.0, sw) * 0.06) * u.glowStrength;
-    }
-    // wiper blade edge: a bright ridge of pushed water along the slanted squeegee line
-    if (u.wiperMode == GLASS_FEATURE_ON) {
-        float yc = u.lineRect.y + u.lineRect.w * 0.5;
-        float hh = u.lineRect.w * 0.5 + 7.0;
-        float ny = (q.y - yc) / hh;
-        float xe = u.wiperX + u.wiperSlant * ny;
-        float band = ss(1.05, 0.75, abs(ny));
-        float ridge = (q.x - xe) / 1.5;
-        C += band * exp(-ridge * ridge) * float3(0.32, 0.35, 0.38);
-        // dark line just behind the ridge, on the wiped side (spec; the mockup has it ahead)
-        float trough = (q.x - xe + 3.5) / 2.4;
-        float dark = 1.0 - band * exp(-trough * trough) * 0.22;
-        K *= dark;
-        C *= dark;
     }
     // sweepMode: no visual in the fragment (mask only).
 

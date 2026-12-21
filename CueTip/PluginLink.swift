@@ -2,9 +2,10 @@ import Foundation
 import os
 
 /// Keeps `~/Library/Application Support/CueTip/plugins` a symlink to the plugin marketplace bundled in the running app
-/// (`Contents/Resources/plugins`), and registers that fixed path with Claude Code once, through the `claude` CLI, so
-/// nobody has to add it by hand. A marketplace added by local path loads in place, so Claude Code runs yapsody from
-/// whichever app was launched last and the hooks always match the app. The plugin has no version.
+/// (`Contents/Resources/plugins`), and registers it once with Claude Code (`claude` CLI) and once with Codex
+/// (`codex` CLI), so nobody has to add it by hand. A marketplace added by local path loads in place, so Claude Code runs yapsody from
+/// whichever app was launched last and the hooks always match the app. Codex runs a cached copy
+/// of `hooks/codex.json`, whose commands call the script through the link. The plugin has no version.
 enum PluginLink {
     enum Outcome: Equatable { case linked, alreadyLinked, noBundledPlugin, blocked(String) }
 
@@ -76,6 +77,7 @@ enum PluginLink {
     private static let registrationKey = "yapsodyRegistration"
 
     private static func registerInBackground(link: URL, target: URL) {
+        registerWithCodexInBackground(link: link, target: target)
         let state = UserDefaults.standard.string(forKey: registrationKey).flatMap(Registration.init(rawValue:)) ?? .pending
         guard state == .pending else { return }
         Task.detached(priority: .utility) {
@@ -90,7 +92,7 @@ enum PluginLink {
     }
 
     private static func register(link: URL, target: URL) -> Registration {
-        guard let claude = claudeExecutable() else {
+        guard let claude = executable("claude", in: [".local/bin", ".claude/local"]) else {
             log.error("yapsody not registered: claude CLI not found")
             return .pending
         }
@@ -123,16 +125,61 @@ enum PluginLink {
         return .registered
     }
 
-    /// A GUI app's PATH has no user bin directories, so look where the installers put `claude`, then ask a login shell.
-    private static func claudeExecutable() -> URL? {
+    // MARK: - Registering with Codex
+
+    private static let codexRegistrationKey = "yapsodyCodexRegistration"
+    /// The bundled marketplace Codex was last given. Codex resolves the link when it adds a marketplace, and its
+    /// marketplace commands fail once that folder is gone, so a moved app has to be added again.
+    private static let codexMarketplaceKey = "yapsodyCodexMarketplace"
+
+    private static func registerWithCodexInBackground(link: URL, target: URL) {
+        let defaults = UserDefaults.standard
+        let state = defaults.string(forKey: codexRegistrationKey).flatMap(Registration.init(rawValue:)) ?? .pending
+        let path = target.resolvingSymlinksInPath().path
+        guard state == .pending || defaults.string(forKey: codexMarketplaceKey) != path else { return }
+        Task.detached(priority: .utility) {
+            // Removing the marketplace in Codex sticks, like removing the plugin.
+            if state == .registered, !codexHasMarketplace() { return }
+            guard let codex = executable("codex", in: [".local/bin", ".bun/bin", ".volta/bin", ".npm-global/bin"]) else {
+                log.info("yapsody not registered with Codex: codex CLI not found")
+                return
+            }
+            // Replaces a same-named marketplace that points anywhere else.
+            guard run(codex, ["plugin", "marketplace", "add", link.path]) != nil else {
+                log.error("yapsody not registered with Codex: marketplace add failed")
+                return
+            }
+            if state == .pending {
+                guard run(codex, ["plugin", "add", pluginID]) != nil else {
+                    log.error("yapsody not registered with Codex: plugin add failed")
+                    return
+                }
+            }
+            UserDefaults.standard.set(Registration.registered.rawValue, forKey: codexRegistrationKey)
+            UserDefaults.standard.set(path, forKey: codexMarketplaceKey)
+            log.info("yapsody registered with Codex; its hooks run once trusted in /hooks")
+        }
+    }
+
+    private static func codexHasMarketplace() -> Bool {
+        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/config.toml")
+        guard let text = try? String(contentsOf: config, encoding: .utf8) else { return false }
+        return text.contains("[marketplaces.\(marketplaceName)]")
+    }
+
+    // MARK: - Running the CLIs
+
+    /// A GUI app's PATH has no user bin directories, so look where the installers put the CLI (`homeDirectories` are
+    /// relative to the home folder), then ask a login shell.
+    private static func executable(_ name: String, in homeDirectories: [String]) -> URL? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidates = ["\(home)/.local/bin/claude", "\(home)/.claude/local/claude",
-                          "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        let candidates = homeDirectories.map { "\(home)/\($0)/\(name)" }
+            + ["/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)"]
         if let path = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
             return URL(fileURLWithPath: path)
         }
         let shell = URL(fileURLWithPath: "/bin/zsh")
-        guard let out = run(shell, ["-lc", "command -v claude"]),
+        guard let out = run(shell, ["-lc", "command -v \(name)"]),
               let path = String(data: out, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else { return nil }
         return URL(fileURLWithPath: path)
@@ -143,6 +190,11 @@ enum PluginLink {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        // An npm-installed CLI is a `node` script, so it needs node on PATH: beside it, or in Homebrew's directories.
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = [executable.deletingLastPathComponent().path, "/opt/homebrew/bin", "/usr/local/bin",
+                               environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"].joined(separator: ":")
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         let stdout = Pipe()
         process.standardOutput = stdout

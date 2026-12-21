@@ -86,13 +86,14 @@ struct HighlightColorRow: View {
     @ObservedObject var store: GlassSettingsStore
 
     var body: some View {
-        ColorChoiceRow(title: "Highlight Color", current: store.settings.highlight) { store.update(highlight: $0) }
+        ColorChoiceRow(title: "Highlight Color", symbol: "highlighter", current: store.settings.highlight) { store.update(highlight: $0) }
     }
 }
 
-/// Six swatches and a colour well, for Settings.
+/// Six swatches and a colour well, for Settings. The title leads with `symbol`, drawn in the chosen colour.
 struct ColorChoiceRow: View {
     let title: String
+    let symbol: String
     var subtitle: String? = nil
     let current: HighlightColor
     let choose: (HighlightColor) -> Void
@@ -112,7 +113,7 @@ struct ColorChoiceRow: View {
                 .help("Custom")
             }
         } label: {
-            Text(title)
+            Text("\(Text(Image(systemName: symbol)).foregroundStyle(current.color))  \(title)")
             Text(subtitle.map { "\($0) · \(detail)" } ?? detail)
         }
     }

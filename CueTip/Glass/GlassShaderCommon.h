@@ -3,7 +3,7 @@
 // Included by WipeMask.metal and RainGlass.metal. Not a compiled source on its own.
 //
 // The uniform structs are mirrored by hand in Glass/GlassUniforms.swift. Field order,
-// types and padding must match exactly (MaskUniforms = 96 bytes, GlassUniforms = 144 bytes).
+// types and padding must match exactly (MaskUniforms = 112 bytes, GlassUniforms = 192 bytes).
 //
 // Coordinates: "pane space" is points, y-up, origin at the bottom-left of RainGlassView.
 // Rects are float4(x, y, w, h) with (x, y) the bottom-left corner.
@@ -22,8 +22,11 @@ using namespace metal;
 #define GLASS_TRANSPARENCY_SMOKED  1u
 #define GLASS_MASK_KEEP            0u
 #define GLASS_MASK_CLEAR           1u
+#define GLASS_WATER_OFF            0u
+#define GLASS_WATER_SETTLE         1u
+#define GLASS_WATER_DEPOSIT        2u
 
-// 96 bytes, stride 96, alignment 16
+// 112 bytes, stride 112, alignment 16
 struct MaskUniforms {
     float4 brush;          //  0  prev.xy, cur.xy in pane space; used only when brushMode == ON
     float4 lineRect;       // 16  current line rect in pane space; used only when wiperMode == ON
@@ -39,13 +42,18 @@ struct MaskUniforms {
     uint   wiperMode;      // 68  GLASS_FEATURE_* (ON while a current line is supplied)
     uint   sweepMode;      // 72  GLASS_FEATURE_* (always OFF: switch wipe is out of scope)
     uint   clearMode;      // 76  GLASS_MASK_*  (CLEAR on first frame / after mask texture (re)creation)
-    float  wiperSlant;       // 80  wiper blade lean, pts (default 5): xe = wiperX + wiperSlant*ny; centre at wiperX, top leads
-    uint   _pad0;          // 84
-    uint   _pad1;          // 88
-    uint   _pad2;          // 92
+    float  wiperArc;       // 80  bow of the wiper's sweep across the pane, pts (default 16); see wiperSpace
+    float  wiperPrevX;     // 84  wiperX of the previous frame; equals wiperX when the blade did not move forward
+    uint   waterMode;      // 88  GLASS_WATER_*: OFF clears left-over water (Reduce Motion, Line wiper Off);
+                           //     SETTLE lets it run and dry; DEPOSIT also lets the moving blade leave more
+    float  dripClock;      // 92  seconds, the glass clock wrapped to GlassMetrics.dripClockPeriod; moves the drips
+    float  wetness;        // 96  0…1, how wet the glass is (rain and condensation); scales the water the blade moves
+    uint   _pad0;          // 100
+    uint   _pad1;          // 104
+    uint   _pad2;          // 108
 };
 
-// 176 bytes, stride 176, alignment 16
+// 192 bytes, stride 192, alignment 16
 struct GlassUniforms {
     float4 textBand;              //   0  scroll view rect in pane space (x,y,w,h); band = [y, y+h]
     float4 wordRect;              //  16  current word rect, pane space; used only when wordMode == ON
@@ -69,17 +77,21 @@ struct GlassUniforms {
     uint   motionMode;            // 112  GLASS_MOTION_*
     uint   transparencyMode;      // 116  GLASS_TRANSPARENCY_*
     uint   wordMode;              // 120  GLASS_FEATURE_*: glow behind the current word
-    uint   wiperMode;             // 124  GLASS_FEATURE_*: wiper ridge + dark line (mask stamping is MaskUniforms.wiperMode)
+    uint   wiperMode;             // 124  GLASS_FEATURE_*: blade and the water it pushes (mask stamping is MaskUniforms.wiperMode)
     uint   sweepMode;             // 128  GLASS_FEATURE_* (always OFF)
-    float  wiperSlant;              // 132  wiper blade lean, pts (default 5); centre sits at wiperX
+    float  wiperArc;              // 132  bow of the wiper's sweep across the pane, pts (default 16); see wiperSpace
     float  glowStrength;          // 136  word glow multiplier, 0…2 (default 1)
-    uint   _pad2;                 // 140
+    float  lineStartX;            // 140  left edge of the wiped band, pane space
     float4 background;           // 144  haze brightness, haze warmth, surface grain and edge sheen
     float4 glowColor;            // 160  rgb of the light behind the current word; w unused
+    float  wetness;              // 176  same as MaskUniforms.wetness
+    uint   _pad3;                // 180
+    uint   _pad4;                // 184
+    uint   _pad5;                // 188
 };
 
-static_assert(sizeof(MaskUniforms) == 96, "MaskUniforms must be 96 bytes to match GlassUniforms.swift");
-static_assert(sizeof(GlassUniforms) == 176, "GlassUniforms must be 176 bytes to match GlassUniforms.swift");
+static_assert(sizeof(MaskUniforms) == 112, "MaskUniforms must be 112 bytes to match GlassUniforms.swift");
+static_assert(sizeof(GlassUniforms) == 192, "GlassUniforms must be 192 bytes to match GlassUniforms.swift");
 
 // ---- Helpers. All `static inline`: this header is included by two .metal files. ----
 // Hashes stay in float (never half): they rely on fract() of large products.
@@ -130,4 +142,76 @@ static inline float sdSeg(float2 p, float2 a, float2 b) {
     float2 pa = p - a, ba = b - a;
     float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-4), 0.0, 1.0);
     return length(pa - ba * h);
+}
+
+// Bilinear value noise, 0…1.
+static inline float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h12(i), h12(i + float2(1.0, 0.0)), f.x),
+               mix(h12(i + float2(0.0, 1.0)), h12(i + float2(1.0, 1.0)), f.x), f.y);
+}
+
+// ---- Line wiper geometry ----
+// The squeegee swings on an arm whose pivot is far below the pane, under its middle, so the glass only shows a
+// shallow piece of the circle. `arc` is the height of that piece over the pane's width, which sets the arm's length:
+// R = W^2 / (8 arc), about 3400pt for the 660pt pane at 16pt. The path is centred on the line: arc/2 above it in the
+// middle, arc/2 below at the pane's edges. Below 0.01pt it is a straight, upright pull.
+//
+// The blade is long enough that the bow never uncovers the line's ends, but everything it does (wiping, its water,
+// its visible part) is clipped to the line and a 7pt margin, so the lines above and below stay fogged.
+
+#define WIPER_MARGIN 7.0
+
+// Half the blade's length: the line, the margin, and the bow.
+static inline float wiperHalfLength(float4 lineRect, float arc) {
+    return lineRect.w * 0.5 + WIPER_MARGIN + arc * 0.5;
+}
+
+static inline float wiperArmLength(float paneWidth, float arc) {
+    return paneWidth * paneWidth / (8.0 * max(arc, 0.01));
+}
+
+// q in blade coordinates, pts. x: distance ahead of the blade (negative = already wiped). y: position along the
+// blade from its middle, positive towards its upper end.
+static inline float2 wiperSpace(float2 q, float4 lineRect, float wiperX, float paneWidth, float arc) {
+    float e = q.y - (lineRect.y + lineRect.w * 0.5) - arc * 0.5;
+    if (arc < 0.01) {
+        return float2(q.x - wiperX, e);
+    }
+    float R = wiperArmLength(paneWidth, arc);
+    float2 d = float2(q.x - paneWidth * 0.5, R + e);            // from the pivot
+    float along = (d.x * d.x + 2.0 * R * e + e * e) / (length(d) + R);   // length(d) - R without cancellation
+    float bx = wiperX - paneWidth * 0.5;
+    float2 blade = float2(bx, sqrt(max(R * R - bx * bx, 1.0))) / R;
+    return float2(d.x * blade.y - d.y * blade.x, along);
+}
+
+// How far q is inside the glass the blade sweeps, pts (negative outside): the blade's own ends, or the line
+// plus its margin, whichever is nearer.
+static inline float wiperReach(float2 q, float2 b, float4 lineRect, float arc) {
+    float toEnd = wiperHalfLength(lineRect, arc) - abs(b.y);
+    float toSlab = min(q.y - (lineRect.y - WIPER_MARGIN), lineRect.y + lineRect.w + WIPER_MARGIN - q.y);
+    return min(toEnd, toSlab);
+}
+
+// The part of the blade on the glass at wiperX, in its own y (see wiperSpace): (lower end, upper end).
+static inline float2 wiperEnds(float4 lineRect, float wiperX, float paneWidth, float arc) {
+    float hl = wiperHalfLength(lineRect, arc);
+    float yc = lineRect.y + lineRect.w * 0.5;
+    float pathY = yc + arc * 0.5;
+    if (arc >= 0.01) {
+        float R = wiperArmLength(paneWidth, arc);
+        float bx = wiperX - paneWidth * 0.5;
+        pathY -= bx * bx / (R + sqrt(max(R * R - bx * bx, 0.0)));   // R - sqrt(R^2 - bx^2), the drop of the path
+    }
+    return float2(max(-hl, lineRect.y - WIPER_MARGIN - pathY),
+                  min(hl, lineRect.y + lineRect.w + WIPER_MARGIN - pathY));
+}
+
+// Water gathered so far on this line, 0…1: how far the blade has come, times how wet the glass is.
+// An approximation: it does not know which glass was already wiped by a finger or the blade.
+static inline float wiperLoad(float wiperX, float startX, float paneWidth, float wetness) {
+    return sqrt(clamp((wiperX - startX) / max(paneWidth, 1.0), 0.0, 1.0)) * wetness;
 }

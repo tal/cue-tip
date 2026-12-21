@@ -164,7 +164,7 @@ final class QueueStore {
         var buckets: [QueueGroupKey: [QueueItem]] = [:]
         for item in items {
             let key: QueueGroupKey
-            if item.source == .claudeCode, let sid = item.sessionID {
+            if item.source.origin == .agent, let sid = item.sessionID {
                 key = .session(sid)
             } else {
                 key = .other
@@ -183,7 +183,7 @@ final class QueueStore {
             let title: String
             switch key {
             case .other: title = "Other"
-            case .session: title = sorted.first?.projectName ?? "Claude Code"
+            case .session: title = sorted.first?.projectName ?? (sorted.first?.source == .codex ? "Codex" : "Claude Code")
             }
             return QueueGroup(key: key, title: title, items: sorted)
         }
@@ -210,7 +210,7 @@ final class QueueStore {
 
     @discardableResult
     func enqueue(source: ItemSource,
-                 hook: ClaudeHook? = nil,
+                 hook: AgentHook? = nil,
                  text: String,
                  sessionID: String? = nil,
                  projectDir: String? = nil,
@@ -226,7 +226,7 @@ final class QueueStore {
         let item = QueueItem(
             id: UUID(),
             source: source,
-            hook: source == .claudeCode ? (hook ?? .stop) : nil,
+            hook: source.origin == .agent ? (hook ?? .stop) : nil,
             sessionID: sessionID,
             projectName: projectName,
             projectDir: (projectDir?.isEmpty ?? true) ? nil : projectDir,

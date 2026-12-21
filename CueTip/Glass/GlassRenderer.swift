@@ -55,18 +55,24 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
     /// Text scroll (whole points) reported by a frame that was dropped before its mask pass ran.
     private var pendingShiftY: Float = 0
 
+    /// Where the wiper was last frame, and on which line; nil while there is none. It leaves water only on the glass
+    /// it crossed since, on that same line.
+    private var lastWiper: (line: Int?, x: Float)?
+
     private var lastTime: CFTimeInterval?
     private var clock: Double
 
     init?(device: MTLDevice, colorPixelFormat: MTLPixelFormat, startTime: Double) {
         // Must match GlassShaderCommon.h byte for byte; checked in every build configuration.
-        precondition(MemoryLayout<MaskUniforms>.stride == 96, "MaskUniforms layout drifted from GlassShaderCommon.h")
+        precondition(MemoryLayout<MaskUniforms>.stride == 112, "MaskUniforms layout drifted from GlassShaderCommon.h")
         precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.brushMode) == 64, "MaskUniforms.brushMode offset")
-        precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.wiperSlant) == 80, "MaskUniforms.wiperSlant offset")
-        precondition(MemoryLayout<GlassUniforms>.stride == 176, "GlassUniforms layout drifted from GlassShaderCommon.h")
+        precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.wiperArc) == 80, "MaskUniforms.wiperArc offset")
+        precondition(MemoryLayout<MaskUniforms>.offset(of: \MaskUniforms.wetness) == 96, "MaskUniforms.wetness offset")
+        precondition(MemoryLayout<GlassUniforms>.stride == 192, "GlassUniforms layout drifted from GlassShaderCommon.h")
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.motionMode) == 112, "GlassUniforms.motionMode offset")
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.glowStrength) == 136, "GlassUniforms.glowStrength offset")
         precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.glowColor) == 160, "GlassUniforms.glowColor offset")
+        precondition(MemoryLayout<GlassUniforms>.offset(of: \GlassUniforms.wetness) == 176, "GlassUniforms.wetness offset")
         self.device = device
 
         self.clock = startTime
@@ -84,7 +90,7 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     private func makeMasks(width: Int, height: Int) {
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: width, height: height, mipmapped: false)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: width, height: height, mipmapped: false)
         desc.usage = [.shaderRead, .shaderWrite]
         desc.storageMode = .private
         let pair = (0..<2).compactMap { _ in device.makeTexture(descriptor: desc) }
@@ -137,12 +143,30 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
             mu.brushMode = GlassFeature.on.shaderValue
             mu.brush = SIMD4<Float>(Float(a.x), Float(a.y), Float(b.x), Float(b.y))
         }
-        mu.wiperSlant = reading.wiperSlant
+        mu.wiperArc = reading.wiperArc
         mu.shiftY = reading.shiftY
         mu.wiperX = reading.wiperX
         mu.lineStartX = reading.lineStartX
         mu.lineRect = reading.lineRect
         mu.wiperMode = reading.stamp.shaderValue
+        let wetness = GlassMetrics.wetness(rain: input.settings.rain, fog: input.fog)
+        mu.wetness = wetness
+        mu.dripClock = Float(clock.truncatingRemainder(dividingBy: GlassMetrics.dripClockPeriod))
+        switch (input.settings.lineWiper, input.motion, reading.ridge) {
+        case (.on, .animated, .on): mu.waterMode = GlassWater.deposit.rawValue
+        case (.on, .animated, .off): mu.waterMode = GlassWater.settle.rawValue
+        case (.off, _, _), (_, .still, _): mu.waterMode = GlassWater.off.rawValue
+        }
+        // Another line, or moving left on this one (a seek back): nothing was crossed.
+        if let last = lastWiper, last.line == reading.line {
+            mu.wiperPrevX = min(last.x, reading.wiperX)
+        } else {
+            mu.wiperPrevX = reading.wiperX
+        }
+        switch reading.stamp {
+        case .on: lastWiper = (reading.line, reading.wiperX)
+        case .off: lastWiper = nil
+        }
         if let enc = cmd.makeComputeCommandEncoder() {
             enc.setComputePipelineState(maskPipeline)
             enc.setTexture(prev, index: 0)
@@ -178,13 +202,15 @@ final class GlassRenderer: NSObject, MTKViewDelegate {
             u.runningDropFrequency = input.settings.runningDropFrequency
             u.motionMode = input.motion.rawValue
             u.transparencyMode = input.transparency.rawValue
-            u.wiperSlant = reading.wiperSlant
+            u.wiperArc = reading.wiperArc
             u.glowStrength = reading.glowStrength
             u.glowColor = SIMD4(SIMD3<Float>(input.settings.highlight.glow), 0)
+            u.wetness = wetness
             u.wordRect = reading.wordRect
             u.wordMode = reading.glow.shaderValue
             u.lineRect = reading.lineRect
             u.wiperX = reading.wiperX
+            u.lineStartX = reading.lineStartX
             u.wiperMode = reading.ridge.shaderValue
             enc.setRenderPipelineState(renderPipeline)
             enc.setFragmentBytes(&u, length: MemoryLayout<GlassUniforms>.stride, index: 0)
@@ -208,11 +234,12 @@ private struct ReadingUniforms {
     var wiperX: Float = 0
     var lineStartX: Float = 0
     var shiftY: Float = 0
-    var wiperSlant: Float
+    var line: Int?
+    var wiperArc: Float
     var glowStrength: Float
 
     init(input: GlassFrameInput) {
-        wiperSlant = input.settings.wiperSlant
+        wiperArc = input.settings.wiperArc
         glowStrength = input.settings.glowStrength
         guard let reading = input.reading else { return }
         shiftY = Float(reading.shiftY.rounded())
@@ -225,7 +252,8 @@ private struct ReadingUniforms {
             lineRect = SIMD4<Float>(line)
             wiperX = Float(reading.wiperX)
             lineStartX = Float(reading.lineStartX)
-            // The ridge is a moving-water effect: never under Reduce Motion or with the wiper off.
+            self.line = reading.line
+            // The blade and its water are a moving effect: never under Reduce Motion or with the wiper off.
             switch (reading.ridge, input.settings.lineWiper, input.motion) {
             case (.on, .on, .animated): ridge = .on
             default: ridge = .off

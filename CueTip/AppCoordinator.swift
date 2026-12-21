@@ -23,6 +23,8 @@ final class AppCoordinator {
     private var storeToken: ObservationToken?
     private var finishObserver: NSObjectProtocol?
     private var responseStack: ResponseStackController?
+    /// Made in `start()`, so a duplicate launch that hands off never checks for updates.
+    private(set) var updates: UpdateController?
     private let enqueueSound: NSSound? = {
         let sound = NSSound(named: "Tink")
         sound?.volume = 0.25
@@ -60,13 +62,16 @@ final class AppCoordinator {
         // After the hand-off check, so an instance that quits early never claims Now Playing.
         media.start(onTogglePlayPause: { [weak self] in self?.playPauseFromHotkey() })
 
-        statusItem = StatusItemController(coordinator: self, hotkeys: hotkeys)
+        let updates = UpdateController(playback: playback)
+        self.updates = updates
+        statusItem = StatusItemController(coordinator: self, hotkeys: hotkeys, updates: updates)
         responseStack = ResponseStackController(store: store, playback: playback, bar: bar)
+        updates.start()
 
         storeToken = store.addObserver { [weak self] change in
             guard let self, case .inserted(let id) = change, let item = self.store.item(id) else { return }
             switch item.source {
-            case .claudeCode, .paste: self.enqueueSound?.stop(); self.enqueueSound?.play()
+            case .claudeCode, .codex, .paste: self.enqueueSound?.stop(); self.enqueueSound?.play()
             case .selection, .clipboard: break
             }
         }
@@ -119,6 +124,7 @@ final class AppCoordinator {
     }
 
     func shutdown() {
+        updates?.stop()
         socketServer.stop()
         rewrites.cancelAll()
         playback.stop()
@@ -137,8 +143,15 @@ final class AppCoordinator {
     }
 
     func makeSettingsViewController() -> SettingsViewController {
-        SettingsViewController(playback: playback, hotkeys: hotkeys, glass: bar.glassSettingsStore,
+        SettingsViewController(playback: playback, hotkeys: hotkeys, glass: bar.glassSettingsStore, updates: updates,
                                showGlassTuning: { [weak bar] in bar?.showGlassTuning() })
+    }
+
+    /// Checks GitHub now and shows the Software Update window with the answer.
+    func checkForUpdates() {
+        guard let updates else { return }
+        updates.check(kind: .manual)
+        updates.presentPrompt()
     }
 
     /// When "Clear All and Pause" on a response card ends, or nil if cards aren't paused.

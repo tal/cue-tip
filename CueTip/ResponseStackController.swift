@@ -435,7 +435,7 @@ final class ResponseStackController {
                 let isArrival = arrivals.contains(item.id) && item.playState == .unplayed
                 makeCard(for: item, content: content, cardTop: slotTop)
                 if isArrival {
-                    announcements.append("New Claude response from \(content.projectName): \(texts(for: item).title)")
+                    announcements.append("New \(Self.kindName(content.kind, source: item.source)) from \(content.projectName): \(texts(for: item).title)")
                 }
             }
             slotTop -= ResponseCardView.cardHeight + Self.gap
@@ -693,7 +693,7 @@ final class ResponseStackController {
         let original = textCache[item.id].flatMap { $0.original == item.original ? $0 : nil }
         let title = original?.title ?? CardText.title(from: item.original)
         let preview = original?.preview ?? Self.clip(item.original.trimmingCharacters(in: .whitespacesAndNewlines), to: 600)
-        let cache = TextCache(original: item.original, title: title.isEmpty ? "Claude response" : Self.clip(title, to: 300),
+        let cache = TextCache(original: item.original, title: title.isEmpty ? Self.kindName(.agentResponse, source: item.source) : Self.clip(title, to: 300),
                               preview: preview, spoken: spoken,
                               estimateAtRate1: ListenTime.estimate(text: spoken, rate: 1))
         textCache[item.id] = cache
@@ -713,12 +713,12 @@ final class ResponseStackController {
             let left = ListenTime.remaining(text: spoken, fromUTF16Offset: offset, rate: rate)
             when = "paused · \(ListenTime.clock(left)) left"
             glyph = .pausedPartway
-            accessibility = "\(text.title), paused \(Self.kindName(kind)) from \(project.name), \(Self.spoken(left)) left. Press to resume."
+            accessibility = "\(text.title), paused \(Self.kindName(kind, source: item.source)) from \(project.name), \(Self.spoken(left)) left. Press to resume."
         } else {
             let estimate = text.estimateAtRate1 / max(rate, 0.1)
             when = "\(ListenTime.age(since: item.createdAt, now: Date())) · \(ListenTime.clock(estimate))"
             glyph = .fresh
-            accessibility = "\(text.title), new \(Self.kindName(kind)) from \(project.name), \(Self.spoken(estimate)). Press to read."
+            accessibility = "\(text.title), new \(Self.kindName(kind, source: item.source)) from \(project.name), \(Self.spoken(estimate)). Press to read."
         }
         return ResponseCardContent(
             text: text.preview, projectName: project.name, threadLabel: threadLabel,
@@ -728,11 +728,12 @@ final class ResponseStackController {
     }
 
     /// What VoiceOver calls the card, matching the colour of its raindrop.
-    private static func kindName(_ kind: CardKind) -> String {
+    private static func kindName(_ kind: CardKind, source: ItemSource) -> String {
+        let agent = source == .codex ? "Codex" : "Claude"
         switch kind {
-        case .claudeResponse: return "Claude response"
-        case .claudePermission: return "Claude permission request"
-        case .claudeQuestion: return "Claude question"
+        case .agentResponse: return "\(agent) response"
+        case .agentPermission: return "\(agent) permission request"
+        case .agentQuestion: return "\(agent) question"
         case .selection: return "selection"
         case .clipboard: return "clipboard text"
         case .paste: return "pasted text"

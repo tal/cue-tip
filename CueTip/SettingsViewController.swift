@@ -1,14 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// Speech, Playback and Key Bindings, as tabs the history window shows when its Settings button is on.
+/// Speech, Playback, Notifications, Key Bindings and Updates, as tabs the history window shows when its Settings button is on.
 @MainActor
 final class SettingsViewController: NSTabViewController {
     private static let paneDefaultsKey = "settings.selectedPane"
     private let keys = APIKeySettings()
     private let hotkeys: HotkeyManager
 
-    init(playback: PlaybackController, hotkeys: HotkeyManager, glass: GlassSettingsStore, showGlassTuning: @escaping () -> Void) {
+    init(playback: PlaybackController, hotkeys: HotkeyManager, glass: GlassSettingsStore, updates: UpdateController?,
+         showGlassTuning: @escaping () -> Void) {
         self.hotkeys = hotkeys
         super.init(nibName: nil, bundle: nil)
         tabStyle = .segmentedControlOnTop
@@ -18,6 +19,9 @@ final class SettingsViewController: NSTabViewController {
                 title: "Playback", icon: "play.circle")
         addPane(NSHostingController(rootView: NotificationSettingsView(glass: glass)), title: "Notifications", icon: "drop")
         addPane(NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys)), title: "Key Bindings", icon: "keyboard")
+        if let updates {
+            addPane(NSHostingController(rootView: UpdateSettingsView(updates: updates)), title: "Updates", icon: "arrow.down.circle")
+        }
         let lastPane = UserDefaults.standard.integer(forKey: Self.paneDefaultsKey)
         if tabViewItems.indices.contains(lastPane) { selectedTabViewItemIndex = lastPane }
     }
@@ -150,7 +154,6 @@ private struct PlaybackSettingsView: View {
 
     @AppStorage(PlaybackController.rateDefaultsKey) private var rate = 1.0
     @AppStorage(AutoAdvance.defaultsKey) private var autoAdvance = AutoAdvance.defaultValue
-    @AppStorage(CardLinger.defaultsKey) private var linger = CardLinger.defaultValue
     @AppStorage(PaneCollapse.defaultsKey) private var collapse = PaneCollapse.defaultValue
     @AppStorage(MediaKeyControl.defaultsKey) private var mediaKeys = MediaKeyControl.defaultValue
     @AppStorage(PauseOtherMedia.defaultsKey) private var pauseOther = PauseOtherMedia.defaultValue
@@ -211,14 +214,6 @@ private struct PlaybackSettingsView: View {
                     .settingsFooter()
             }
             Section {
-                Picker(selection: $linger) {
-                    ForEach(CardLinger.allCases, id: \.self) { linger in
-                        Text(linger.displayName).tag(linger)
-                    }
-                } label: {
-                    Text("Keep Response Cards On Screen")
-                    Text("Dismissed responses stay in History.")
-                }
                 Picker(selection: $collapse) {
                     ForEach(PaneCollapse.allCases, id: \.self) { collapse in
                         Text(collapse.displayName).tag(collapse)
@@ -242,15 +237,26 @@ private struct PlaybackSettingsView: View {
     }
 }
 
-/// The response cards: which colour each kind of notification's raindrop is.
+/// The response cards: how long they stay and which colour each kind of notification's raindrop is.
 private struct NotificationSettingsView: View {
     @ObservedObject var glass: GlassSettingsStore
+    @AppStorage(CardLinger.defaultsKey) private var linger = CardLinger.defaultValue
 
     var body: some View {
         Form {
             Section {
+                Picker(selection: $linger) {
+                    ForEach(CardLinger.allCases, id: \.self) { linger in
+                        Text(linger.displayName).tag(linger)
+                    }
+                } label: {
+                    Text("Keep Response Cards On Screen")
+                    Text("Dismissed responses stay in History.")
+                }
+            }
+            Section {
                 ForEach(CardKind.allCases, id: \.self) { kind in
-                    ColorChoiceRow(title: kind.title, subtitle: kind.origin, current: glass.settings.dropColors[kind]) {
+                    ColorChoiceRow(title: kind.title, symbol: "drop.fill", subtitle: kind.origin, current: glass.settings.dropColors[kind]) {
                         glass.update(dropColor: $0, for: kind)
                     }
                 }
