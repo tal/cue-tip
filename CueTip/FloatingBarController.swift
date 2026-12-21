@@ -267,9 +267,10 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// The user hid the pane (the toggle or its close button): reading stops too. The failure auto-hide calls `hide()`.
+    /// The user hid the pane (the toggle or its close button): reading stops too, but the item keeps its place as
+    /// `.paused` so it resumes from the same word. The failure auto-hide calls `hide()`.
     private func dismiss() {
-        playback.stop()
+        playback.stop(.keepAsPaused)
         hide()
     }
 
