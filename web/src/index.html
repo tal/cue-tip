@@ -1,0 +1,137 @@
+<!doctype html>
+<!-- main.js switches data-webgl to "on" once the canvas is drawing. -->
+<html lang="en" data-webgl="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>cue-tip: your coding agent, read out loud</title>
+<meta name="description" content="A Mac menu bar app that reads Claude Code and Codex replies, selections and clipboard text out loud, in a floating pane of rainy glass.">
+<meta name="theme-color" content="#20293a">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="cue-tip">
+<meta property="og:title" content="cue-tip: your coding agent, read out loud">
+<meta property="og:description" content="It reads your coding agent's replies out loud, so you can stare out a rainy window like you're in a music video.">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
+<link rel="apple-touch-icon" href="assets/icon-256.png">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/page.css">
+<link rel="stylesheet" href="css/demos.css">
+<link rel="modulepreload" href="js/main.js">
+<link rel="modulepreload" href="js/hero.js">
+<link rel="modulepreload" href="js/reader.js">
+<link rel="modulepreload" href="js/gl/stage.js">
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#turn">Skip to what it does</a>
+
+<div class="city" aria-hidden="true">
+  <div class="city-skyline"></div>
+  <div class="city-rain"></div>
+  <canvas></canvas>
+</div>
+
+<main>
+  <section class="screen hero" id="hero">
+    <div class="hero-inner">
+      <header class="hero-intro">
+        <h1>cue-tip</h1>
+        <p class="hero-line">It reads your coding agent's replies out loud, so you can stare out a rainy window like you're in a music video 🌧️🎧</p>
+      </header>
+
+      <div class="hero-pane glass" role="group" aria-label="voices-in-my-head, reading a story">
+        <span class="hero-title">cue-tip</span>
+        <button class="hero-close" type="button" aria-label="Close preview" hidden>×</button>
+        <span class="hero-grip" aria-hidden="true"></span>
+        <div class="reader">
+          <p class="reader-text">The bus was late again, so I stood under the awning and watched the city go soft. Rain does that. It takes the hard edges off everything: the office towers turn into grey brushstrokes, the traffic lights swell into round coins of red and amber, and every headlight leaves a smear of gold on the wet street. I used to find it gloomy. Now I think of it as the city taking a breath. Nobody hurries quite as much. Strangers share a doorway and say nothing, and the nothing feels friendly. When the bus finally came, its wipers swept the windshield clean in one long arc, and for a moment the whole street was sharp again, before the next drops landed and the world went back to being a painting.</p>
+        </div>
+        <div class="hero-bar" hidden>
+          <button class="hero-toggle" type="button" aria-label="Pause the story" hidden>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h3v12H4zM9 2h3v12H9z"/></svg>
+          </button>
+          <span class="hero-name">voices-in-my-head</span>
+          <button class="slower" type="button" aria-label="Decrease reading speed">−</button>
+          <output aria-label="Reading speed">1×</output>
+          <button class="faster" type="button" aria-label="Increase reading speed">+</button>
+        </div>
+      </div>
+
+      <button class="hero-open button" type="button" hidden>Show preview</button>
+      <div class="hero-foot">
+        <p class="hero-hint dusk">Psst. Wipe the glass 👆</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/tal/cue-tip/releases/latest/download/cue-tip-macOS-universal.zip">Download for Mac 💾</a>
+          <a class="text-link" href="https://github.com/tal/cue-tip"><span>GitHub</span></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen example" id="turn" aria-labelledby="turn-title" tabindex="-1">
+    <div class="copy">
+      <h2 id="turn-title">Your agent finished. You were in another tab. Shocking 💅</h2>
+      <p>When Claude Code or Codex wraps up a turn, a lil rainy card slides in at the edge of your screen. Click it and <span class="together">voices-in-my-head</span> reads it to you. Nothing starts yapping on its own, because we have manners 🙏</p>
+      <p class="small-print">On Codex? Run <kbd>/hooks</kbd> once and trust yapsody, or it stays quiet.</p>
+      <ul class="tags">
+        <li>#yapsody</li>
+        <li>#it's a hook AND a pun</li>
+        <li>#I will not be taking questions</li>
+      </ul>
+    </div>
+    <div class="demo" data-demo="turn"></div>
+  </section>
+
+  <section class="screen example" id="speakable" aria-labelledby="speakable-title">
+    <div class="copy">
+      <h2 id="speakable-title">Nobody wants a markdown table read to them 😭</h2>
+      <p>Raw replies are full of pipes, paths and backticks. cue-tip can have Claude rewrite them into something a person would actually say, so you get the tea and not the syntax ☕</p>
+      <p class="small-print">The rewrite uses your own Anthropic API key. No key? It strips the formatting and reads what's left.</p>
+      <ul class="tags">
+        <li>#pipe pipe dash dash dash pipe</li>
+        <li>#free me</li>
+      </ul>
+    </div>
+    <div class="demo" data-demo="speakable"></div>
+  </section>
+
+  <section class="screen example" id="capture" aria-labelledby="capture-title">
+    <div class="copy">
+      <h2 id="capture-title">Literally any text. Yes, that one too <span class="together">👁️👄👁️</span></h2>
+      <p>Highlight something and hit <kbd>⌃⌥⌘S</kbd>, or copy it and hit <kbd>⌃⌥⌘V</kbd>. That 4,000 word article you've had open since March? Bestie, it's a podcast now 🎙️</p>
+      <p class="small-print">Reading a selection needs Accessibility access on your Mac.</p>
+      <ul class="tags">
+        <li>#reading is my passion</li>
+        <li>#(I have not read it)</li>
+      </ul>
+    </div>
+    <div class="demo" data-demo="capture"></div>
+  </section>
+
+  <section class="screen example" id="media" aria-labelledby="media-title">
+    <div class="copy">
+      <h2 id="media-title">It pauses your sad playlist. Respectfully 🎻</h2>
+      <p>When it starts talking, whatever's playing in another app pauses. When it's done, your music comes back about a second later. Your play/pause key works on the voice too ⏯️</p>
+      <ul class="tags">
+        <li>#main character energy</li>
+        <li>#with intermissions</li>
+      </ul>
+    </div>
+    <div class="demo" data-demo="media"></div>
+  </section>
+
+  <section class="screen download" id="download" aria-labelledby="download-title">
+    <div class="download-inner">
+      <img src="assets/icon-256.png" width="96" height="96" alt="" loading="lazy">
+      <h2 id="download-title">Okay, go touch some rain 🌧️</h2>
+      <div class="actions">
+        <a class="button" href="https://github.com/tal/cue-tip/releases/latest/download/cue-tip-macOS-universal.zip">Download for Mac 💾</a>
+        <a class="text-link" href="https://github.com/tal/cue-tip"><span>GitHub</span></a>
+      </div>
+      <p class="small-print">macOS 14 or later. It works with the voices already on your Mac, no API key needed. Got a key for Inworld, Cartesia or ElevenLabs? Fancy. Those work too ✨</p>
+    </div>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,204 @@
+/* Tokens, type, controls and the pieces every section shares: .glass, .reader and the city behind the page. */
+:root {
+  --ink: #eef1f4;
+  --label: #d3dae2;
+  --amber: #ffd08a;
+  --coral: #ff9c80;
+  --violet: #c9adff;
+  --mint: #8cf0c0;
+  --night: #20293a;
+  --font-read: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+  --font-ui: ui-monospace, "SF Mono", Menlo, monospace;
+
+  --text-shadow: 0 1px 2px rgba(12, 17, 27, .6), 0 0 10px rgba(12, 17, 27, .5);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  background: var(--night);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  position: relative;
+  margin: 0;
+  color: var(--ink);
+  font: 500 1.1875rem/1.6 var(--font-read);
+  text-shadow: var(--text-shadow);
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, p, ul { margin: 0; }
+h1, h2 { font-weight: 600; text-wrap: balance; }
+p { text-wrap: pretty; }
+a { color: inherit; }
+img, svg { display: block; }
+kbd { font: inherit; font-weight: 600; letter-spacing: .06em; white-space: nowrap; }
+[hidden] { display: none !important; }
+
+:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 3px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip-link {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  z-index: 3;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--night);
+  text-shadow: none;
+}
+.skip-link:not(:focus) { transform: translateY(-80px); }
+
+/* ---------- buttons ---------- */
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; }
+.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 26px;
+  border: 0;
+  border-radius: 26px;
+  background: var(--amber);
+  color: #241a0c;
+  font: 600 1.125rem/1.6 var(--font-read);
+  text-decoration: none;
+  text-shadow: none;
+  white-space: nowrap;
+  box-shadow: 0 0 34px rgba(255, 170, 70, .28);
+  cursor: pointer;
+  transition: background-color .2s ease, box-shadow .2s ease;
+}
+.button:hover { background: #ffdda8; box-shadow: 0 0 44px rgba(255, 170, 70, .45); }
+.button:active { background: #f3c077; }
+.text-link {
+  padding: 10px 0;
+  font-weight: 500;
+  text-decoration: none;
+}
+.text-link span { border-bottom: 1.5px solid rgba(238, 241, 244, .5); padding-bottom: 1px; }
+.text-link:hover span { border-color: var(--amber); }
+
+/* ---------- reading text ---------- */
+.reader {
+  --fade-top: 8px;
+  --fade-bottom: 14px;
+  position: relative;
+  overflow: hidden;
+  overflow: clip;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+          mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+}
+.reader-text {
+  position: relative;
+  font-weight: 400;
+  color: rgba(255, 255, 255, .84);
+  font-family: var(--font-read);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .55), 0 0 10px rgba(0, 0, 0, .25);
+  text-wrap: wrap;
+  white-space: pre-line;
+  will-change: transform;
+}
+.word {
+  white-space: nowrap;
+  transition: color .25s ease, text-shadow .25s ease;
+}
+.word[data-state="spoken"] { color: #fff; }
+.word[data-state="current"] {
+  transition-duration: .1s; /* the glass lights up behind it at once */
+  color: var(--amber);
+  text-shadow: 0 1px 2px rgba(20, 10, 0, .6), 0 0 6px rgba(20, 10, 0, .35);
+}
+/* Forced colours flatten the states above, so mark the current word the way a selection looks. */
+@media (forced-colors: active) {
+  .word[data-state="current"] { forced-color-adjust: none; background: Highlight; color: HighlightText; text-shadow: none; }
+}
+
+/* ---------- the city ---------- */
+/* As tall as the page, and clips the canvas so it can overhang the viewport without making the page longer. */
+.city {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  overflow: clip;
+  pointer-events: none;
+  background: linear-gradient(to bottom, #25293e 0, #704f5f 12%, #5b4a62 24%, #3b3a54 42%, #262b42 62%, #1f2638 100%);
+}
+.city canvas { position: absolute; top: 0; left: 0; display: block; animation: arrive .45s ease-out; }
+@keyframes arrive { from { opacity: 0; } }
+[data-webgl="off"] .city canvas { display: none; }
+/* They stay until the canvas has faded in over them. */
+[data-webgl="on"] :is(.city-skyline, .city-rain) { visibility: hidden; animation-play-state: paused; transition: visibility 0s .5s; }
+
+/* Without WebGL: a small skyline with soft lights and falling rain, drawn with two inline images. */
+.city-skyline {
+  position: fixed;
+  inset: 0;
+  opacity: .8;
+  filter: blur(2.5px);
+  background:
+    radial-gradient(circle at 14% 88%, rgba(255, 190, 110, .55), transparent 46px),
+    radial-gradient(circle at 31% 94%, rgba(255, 110, 100, .5), transparent 38px),
+    radial-gradient(circle at 72% 90%, rgba(255, 208, 138, .5), transparent 54px),
+    radial-gradient(circle at 87% 84%, rgba(255, 156, 128, .45), transparent 40px),
+    radial-gradient(circle at 56% 96%, rgba(143, 199, 255, .45), transparent 42px),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1300 560' width='1300' height='560'%3E%3Cpath fill='%2346516f' d='M0 560V44h107V560zM107 560V99h109V560zM216 560V30h115V560zM331 560V236h74V560zM405 560V87h115V560zM520 560V282h73V560zM593 560V175h107V560zM700 560V284h68V560zM768 560V309h118V560zM886 560V99h100V560zM986 560V323h70V560zM1056 560V298h117V560zM1173 560V312h57V560zM1230 560V207h70V560z'/%3E%3Cpath fill='%23333d58' d='M0 560V433h136V560zM136 560V357h119V560zM255 560V289h116V560zM371 560V308h85V560zM456 560V277h89V560zM545 560V313h97V560zM642 560V271h60V560zM702 560V323h70V560zM772 560V369h143V560zM915 560V299h112V560zM1027 560V259h70V560zM1097 560V360h92V560zM1189 560V309h111V560z'/%3E%3Cpath fill='%23ffd08a' opacity='.55' d='M514 440h7v9h-7zM122 512h7v9h-7zM192 494h7v9h-7zM192 548h7v9h-7zM528 494h7v9h-7zM122 440h7v9h-7zM1228 440h7v9h-7zM388 458h7v9h-7zM94 494h7v9h-7zM682 530h7v9h-7zM710 494h7v9h-7zM136 512h7v9h-7zM1130 458h7v9h-7zM1214 476h7v9h-7zM612 440h7v9h-7zM556 476h7v9h-7zM24 494h7v9h-7zM220 458h7v9h-7zM444 530h7v9h-7zM178 440h7v9h-7zM108 494h7v9h-7zM878 458h7v9h-7zM1228 512h7v9h-7zM346 494h7v9h-7zM920 458h7v9h-7zM234 494h7v9h-7zM1158 494h7v9h-7zM206 494h7v9h-7zM752 458h7v9h-7zM10 476h7v9h-7zM1060 476h7v9h-7zM38 458h7v9h-7zM332 494h7v9h-7zM1088 530h7v9h-7z'/%3E%3Cpath fill='%238fc7ff' opacity='.3' d='M1032 440h7v9h-7zM80 458h7v9h-7zM388 494h7v9h-7zM472 440h7v9h-7zM1102 476h7v9h-7zM528 494h7v9h-7zM136 440h7v9h-7zM164 458h7v9h-7zM1046 530h7v9h-7zM444 440h7v9h-7zM1074 476h7v9h-7zM668 512h7v9h-7zM822 458h7v9h-7zM1060 494h7v9h-7z'/%3E%3Cpath fill='%23232b40' d='M0 560V457h176V560zM176 560V420h87V560zM263 560V507h119V560zM382 560V511h150V560zM532 560V414h109V560zM641 560V426h99V560zM740 560V499h148V560zM888 560V506h162V560zM1050 560V436h90V560zM1140 560V410h160V560z'/%3E%3C/svg%3E") center bottom / auto max(62%, 420px) repeat-x;
+}
+.city-rain {
+  position: fixed;
+  inset: -480px 0 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='480'%3E%3Cpath stroke='%23d6e2f4' stroke-opacity='0.34' stroke-linecap='round' d='M114 353l-11.2 59M261 311l-9.1 48M229 26l-5.5 29M69 21l-5.7 30M144 124l-10.6 56M145 217l-9.3 49M265 152l-11.8 62M103 370l-10.8 57M78 118l-5.3 28M300 336l-10.3 54M328 39l-12.0 63M122 106l-7.8 41M49 139l-4.8 25M242 129l-9.5 50M37 92l-5.1 27M202 273l-8.0 42M81 49l-11.4 60M84 232l-8.9 47M350 377l-8.6 45M313 73l-10.8 57M31 11l-11.6 61M197 360l-10.3 54M31 12l-8.2 43M339 40l-11.8 62M48 376l-10.3 54M177 71l-8.2 43'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='310' height='240'%3E%3Cpath stroke='%23d6e2f4' stroke-opacity='0.16' stroke-linecap='round' d='M52 117l-5.3 28M202 13l-11.0 58M188 92l-6.1 32M256 21l-5.5 29M29 129l-9.5 50M21 161l-11.4 60M208 151l-9.1 48M50 22l-4.6 24M73 67l-5.5 29M183 101l-9.5 50M248 114l-11.6 61M291 23l-10.1 53M277 9l-10.8 57M58 125l-8.2 43M131 180l-4.8 25M268 201l-5.9 31M262 67l-12.0 63M202 79l-4.6 24M117 134l-6.3 33M189 170l-6.5 34M269 63l-9.9 52M221 172l-8.4 44'/%3E%3C/svg%3E");
+  animation: rain .8s linear infinite;
+}
+@keyframes rain { to { transform: translateY(480px); } }
+
+/* ---------- glass ---------- */
+/* The stage draws the glass on the canvas, so with WebGL this is only a shape for the text. */
+.glass { position: relative; border-radius: 22px; }
+/* Only shader glass can be wiped. */
+[data-webgl="on"] :is(.hero-pane, .demo-pane) { cursor: crosshair; }
+
+/* A soft pool of dusk under words that sit straight on the city, so lit windows do not eat the contrast. */
+.dusk { position: relative; }
+.dusk::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -4px -14px;
+  border-radius: 18px;
+  background: rgba(18, 24, 38, .74);
+  filter: blur(8px);
+  pointer-events: none;
+}
+/* Nearly opaque, because blurring what is behind it would halve the frame rate on machines without a GPU. */
+[data-webgl="off"] .glass {
+  background:
+    radial-gradient(circle at 30% 20%, rgba(255, 255, 255, .13), transparent 46%),
+    linear-gradient(160deg, rgba(40, 35, 56, .95), rgba(22, 18, 37, .96));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), inset 0 0 0 1px rgba(255, 255, 255, .1), 0 18px 50px rgba(10, 14, 24, .35);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [data-webgl="off"] .glass { background: #232b3b; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .city-rain, .city canvas { animation: none; }
+  .button { transition: none; }
+}
+/* No scripts means no reader, so the story just sits there in full. */
+@media (scripting: none) {
+  .reader { -webkit-mask-image: none; mask-image: none; }
+}
