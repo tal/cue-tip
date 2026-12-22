@@ -40,11 +40,12 @@ final class MediaSessionController {
         }
     }
 
-    /// On quit: stops cue-tip's speech, lets go of Now Playing and plays again, right away, anything cue-tip paused,
-    /// all within one overall `deadline`, after which it returns regardless. The speech stops first so the other app
+    /// On quit: stops cue-tip's speech and lets go of Now Playing, then returns what is still owed to other media:
+    /// playing again, right away, anything cue-tip paused. nil when nothing is owed. The caller runs it off the main
+    /// thread under a time limit (an adapter call can't be interrupted). The speech stops first so the other app
     /// never plays over it, and the status observer goes first so the stop's idle can't start a settle timer that
     /// would never fire. At most one resume runs: a pending pause is cancelled and awaited, a running resume is awaited.
-    func shutdown(deadline: TimeInterval) async {
+    func shutdown() -> (@Sendable () async -> Void)? {
         statusToken?.cancel()
         statusToken = nil
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
@@ -52,11 +53,11 @@ final class MediaSessionController {
         claim.onCommand = nil
         playback.stop()
 
-        var cleanup: (@Sendable () async -> Void)?
+        var handBack: (@Sendable () async -> Void)?
         for effect in machine.handle(.terminate, settings: settings) {
             switch effect {
             case .resumeOtherNow(let media):
-                cleanup = { [adapter] in
+                handBack = { [adapter] in
                     await Self.resumeOnQuit(media, adapter: adapter)
                 }
             case .resumeAfterPendingPause(let carried):
@@ -64,7 +65,7 @@ final class MediaSessionController {
                 pauseRun = nil
                 run?.cancellation.cancel()
                 let pauseTask = run?.task
-                cleanup = { [adapter] in
+                handBack = { [adapter] in
                     let paused = await pauseTask?.value
                     if let media = paused ?? carried {
                         await Self.resumeOnQuit(media, adapter: adapter)
@@ -75,7 +76,7 @@ final class MediaSessionController {
                 resumeRun = nil
                 run?.cancellation.reinstate()
                 let resumeTask = run?.task
-                cleanup = { [adapter] in
+                handBack = { [adapter] in
                     if let resumeTask, await resumeTask.value != .cancelled { return }
                     await Self.resumeOnQuit(media, adapter: adapter)
                 }
@@ -83,28 +84,13 @@ final class MediaSessionController {
                 perform(effect)
             }
         }
-        guard let cleanup else { return }
-        await Self.run(cleanup, within: deadline)
+        return handBack
     }
 
     nonisolated private static func resumeOnQuit(_ media: PausedMedia, adapter: MediaRemoteAdapter?) async {
         guard let adapter else { return }
         let decision = await adapter.resumeIfStillPaused(media, own: .current, cancellation: CancellationToken())
         log(resume: decision, context: .quit)
-    }
-
-    /// Runs `work`, but returns after `seconds` even if it has not finished (an adapter call can't be interrupted).
-    nonisolated private static func run(_ work: @escaping @Sendable () async -> Void, within seconds: TimeInterval) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let pending = LockedBox(true)
-            let finish: @Sendable () -> Void = {
-                var first = false
-                pending.mutate { if $0 { $0 = false; first = true } }
-                if first { continuation.resume() }
-            }
-            Task.detached { await work(); finish() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { finish() }
-        }
     }
 
     private enum ResumeLogContext: String {

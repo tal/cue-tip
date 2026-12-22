@@ -42,6 +42,10 @@ jobs:
           "$RUNNER_TEMP/cue-tip-text-tests"
           swiftc CueTip/Update/ReleaseVersion.swift CueTip/Update/GitHubRelease.swift Tests/UpdateVersionTests.swift -o "$RUNNER_TEMP/cue-tip-update-tests"
           "$RUNNER_TEMP/cue-tip-update-tests"
+          swiftc CueTip/{MediaSettings,NowPlayingSnapshot,MediaSessionMachine}.swift Tests/MediaSessionTests.swift -o "$RUNNER_TEMP/cue-tip-media-tests"
+          "$RUNNER_TEMP/cue-tip-media-tests"
+          swiftc CueTip/QuitPreparation.swift Tests/QuitPreparationTests.swift -o "$RUNNER_TEMP/cue-tip-quit-tests"
+          "$RUNNER_TEMP/cue-tip-quit-tests"
 
       - name: Build (unsigned, universal, Release)
         run: |

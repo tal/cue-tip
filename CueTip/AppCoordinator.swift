@@ -112,15 +112,15 @@ final class AppCoordinator {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+            DispatchQueue.main.async { MainActor.assumeIsolated { NSApp.terminateFromRunLoop() } }
         }
     }
 
-    /// Quit step one, before AppKit terminates: stops speech and gives other media back within a 2 s deadline, so
-    /// the main thread is never blocked waiting for the adapter.
-    func prepareForQuit() async {
+    /// Quit step one, before AppKit terminates: stops speech, then returns what still has to happen off the main
+    /// thread before the app goes (playing other media again), or nil when nothing does.
+    func prepareForQuit() -> (@Sendable () async -> Void)? {
         // Stops playback itself before resuming other media, so that media never plays over cue-tip's speech.
-        await media.shutdown(deadline: 2)
+        media.shutdown()
     }
 
     func shutdown() {

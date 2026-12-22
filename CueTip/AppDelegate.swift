@@ -4,9 +4,16 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var coordinator: AppCoordinator?
     private var signalSources: [DispatchSourceSignal] = []
-    private var quit: QuitProgress = .notStarted
+    private(set) var quit: QuitProgress = .notStarted
 
-    private enum QuitProgress { case notStarted, preparing, ready }
+    enum QuitProgress {
+        case notStarted
+        /// Handing other media back; AppKit is waiting for the `.terminateLater` reply.
+        case preparing
+        /// Still handing back, but AppKit went on to `applicationWillTerminate` without the reply, which waits there.
+        case preparingInWillTerminate
+        case ready
+    }
 
     @MainActor
     static func main() {
@@ -43,36 +50,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// Hands other media back asynchronously (under one overall deadline) instead of blocking the main thread.
+    /// How long quitting waits for other media to be played again. An adapter call can't be interrupted, so past
+    /// this the app quits anyway.
+    private static let handBackLimit: TimeInterval = 2
+
+    /// Quits at once when nothing is owed to other media. Otherwise hands it back off the main thread and answers
+    /// AppKit's `.terminateLater` through `QuitPreparation`, which reaches the main thread without the main dispatch
+    /// queue: `terminate(_:)` is also called from main-queue blocks (the signal sources below, the hand-off to a
+    /// running instance, the update installer), and AppKit's wait for the reply does not drain that queue then.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         switch quit {
         case .ready:
             return .terminateNow
-        case .preparing:
+        case .preparing, .preparingInWillTerminate:
+            // Not reached in practice: while a reply is pending AppKit does not ask again. A second `terminate(_:)`
+            // goes straight to `applicationWillTerminate`, which finishes the hand-back itself.
             return .terminateLater
         case .notStarted:
-            guard let coordinator else { return .terminateNow }
+            guard let handBack = coordinator?.prepareForQuit() else {
+                quit = .ready
+                return .terminateNow
+            }
             quit = .preparing
-            Task { @MainActor in
-                await coordinator.prepareForQuit()
-                self.quit = .ready
-                NSApp.reply(toApplicationShouldTerminate: true)
+            QuitPreparation.run(handBack, limit: Self.handBackLimit) { [self] end in
+                if end == .timedOut {
+                    NSLog("cue-tip: other media was not handed back within %.0f s; quitting anyway", Self.handBackLimit)
+                }
+                let waiting = quit
+                quit = .ready
+                if waiting == .preparing { NSApp.reply(toApplicationShouldTerminate: true) }
             }
             return .terminateLater
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // A second quit request while the reply was pending (another Apple Event quit, Cmd-Q, log out) lands here
+        // with the hand-back still running. Exiting now would leave the media cue-tip paused, paused. Wait for it
+        // on the run loop; `QuitPreparation` ends it at `handBackLimit` at the latest.
+        if quit == .preparing {
+            quit = .preparingInWillTerminate
+            while quit == .preparingInWillTerminate {
+                CFRunLoopRunInMode(.defaultMode, 0.05, true)
+            }
+        }
         coordinator?.shutdown()
     }
 
-    /// Routes SIGTERM and SIGINT through NSApp.terminate so applicationWillTerminate unlinks the socket.
+    /// Routes SIGTERM and SIGINT through a normal quit so applicationWillTerminate unlinks the socket. A signal that
+    /// arrives while a quit is already under way does nothing.
     private func installTerminationSignalHandlers() {
         for signalNumber in [SIGTERM, SIGINT] {
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
             source.setEventHandler {
-                MainActor.assumeIsolated { NSApp.terminate(nil) }
+                MainActor.assumeIsolated { NSApp.terminateFromRunLoop() }
             }
             source.resume()
             signalSources.append(source)
@@ -91,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit cue-tip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit cue-tip", action: #selector(NSApplication.terminateFromRunLoop(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         let editItem = NSMenuItem()
@@ -110,4 +142,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     @objc private func checkForUpdates() { coordinator?.checkForUpdates() }
+}
+
+extension NSApplication {
+    /// How cue-tip's own code and menus ask to quit: `terminate(_:)`, called from a main run-loop block, and only
+    /// when no quit is under way.
+    ///
+    /// - From a run-loop block, because some callers are inside a main-queue block (a dispatch source,
+    ///   `DispatchQueue.main.async`, a main-actor task). AppKit waits for a `.terminateLater` reply in a nested run
+    ///   loop, and a nested loop started from a main-queue block does not drain the main queue. Quit itself no longer
+    ///   needs that queue (`QuitPreparation`), but letting go of Now Playing does, and until it lands other media is
+    ///   not played again.
+    /// - Only once, because a second `terminate(_:)` while the reply is pending makes AppKit skip the wait and go
+    ///   straight to `applicationWillTerminate` (kill, then Ctrl-C). The delegate already has the quit in hand.
+    @MainActor
+    @objc func terminateFromRunLoop(_ sender: Any? = nil) {
+        let mainLoop = CFRunLoopGetMain()
+        CFRunLoopPerformBlock(mainLoop, CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated {
+                // Checked when the block runs: two requests can be queued before the first one starts.
+                if let delegate = NSApp.delegate as? AppDelegate, delegate.quit != .notStarted { return }
+                NSApp.terminate(nil)
+            }
+        }
+        CFRunLoopWakeUp(mainLoop)
+    }
 }

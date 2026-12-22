@@ -133,5 +133,5 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func resumeCards() { coordinator.resumeResponseCards() }
     @objc private func showUpdate() { updates.presentPrompt() }
     @objc private func checkForUpdates() { coordinator.checkForUpdates() }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func quit() { NSApp.terminateFromRunLoop() }
 }

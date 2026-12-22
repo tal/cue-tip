@@ -343,7 +343,7 @@ final class UpdateController: ObservableObject {
         state = .downloading(offer, TransferProgress(received: received, total: progress.total, bytesPerSecond: rate))
     }
 
-    /// Swaps in a staged copy and quits, unless the install was cancelled meanwhile or failed.
+    /// Swaps in a staged copy and queues the quit, unless the install was cancelled meanwhile or failed.
     private func finishInstall(_ result: Result<UpdateInstaller.StagedUpdate, Error>, offer: UpdateOffer) {
         installTask = nil
         do {

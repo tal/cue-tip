@@ -263,8 +263,9 @@ enum UpdateInstaller {
     /usr/bin/open "$2"
     """
 
-    /// Swaps the verified copy into place and quits; the relauncher opens the new copy once this process is gone, so
-    /// `shutdown()` has unlinked the socket and the new copy becomes the running instance.
+    /// Swaps the verified copy into place and queues the quit (it starts after this returns); the relauncher opens
+    /// the new copy once this process is gone, so `shutdown()` has unlinked the socket and the new copy becomes the
+    /// running instance.
     /// On a failed swap, nothing on disk has changed.
     @MainActor
     static func swapAndRelaunch(staged: URL, bundleURL: URL = Bundle.main.bundleURL, onSwapped: () -> Void) throws {
@@ -294,7 +295,8 @@ enum UpdateInstaller {
             // The new version is in place; it starts next launch.
             NSLog("cue-tip: relauncher failed to start: %@", error.localizedDescription)
         }
-        NSApp.terminate(nil)
+        // The caller is a main-actor task.
+        NSApp.terminateFromRunLoop()
     }
 
     // MARK: Processes
