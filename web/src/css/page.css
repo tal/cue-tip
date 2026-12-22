@@ -1,0 +1,210 @@
+/* The page: hero, example sections, download. Demos style themselves inside .demo. */
+.screen {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100svh;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+/* ---------- hero ---------- */
+.hero { display: grid; place-items: center; }
+.hero-inner {
+  position: relative;
+  width: min(960px, 100% - 32px);
+  padding-block: clamp(20px, 4svh, 48px);
+}
+.hero-intro {
+  display: grid;
+  grid-template-columns: auto minmax(0, 36rem);
+  justify-content: space-between;
+  align-items: end;
+  gap: 16px 40px;
+  padding-inline: 8px;
+}
+h1 {
+  font-size: clamp(3.75rem, 11svh, 7.25rem);
+  line-height: .95;
+  letter-spacing: -.045em;
+}
+.hero-line { font-size: 1.3125rem; line-height: 1.5; padding-bottom: .35em; text-wrap: balance; }
+
+.hero-pane {
+  height: 412px; /* the bars and ten whole lines */
+  margin-block: clamp(20px, 4svh, 40px) clamp(18px, 3svh, 28px);
+}
+.hero-pane::selection { background: none; }
+.hero-grip {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  width: 44px;
+  height: 4px;
+  margin-left: -22px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, .28);
+}
+.hero-pane .reader {
+  --fade-top: 4px;
+  --fade-bottom: 3px; /* whole lines are at rest here, so this must not touch their tails */
+  position: absolute;
+  inset: 39px 0 43px;
+  padding-inline: 16px; /* room for the glow at the ends of a line */
+}
+.hero-pane .reader-text { font-size: 24px; line-height: 33px; font-weight: 500; color: #faf9ff; }
+.hero-bar {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  padding-inline: 0 1px;
+  font-size: 14px;
+  color: #b6b1c4;
+}
+.hero-title { position: absolute; top: 9px; left: 16px; font-size: 16px; font-weight: 700; color: #b6b1c4; }
+.hero-open { position: absolute; top: 52%; left: 50%; transform: translateX(-50%); }
+.hero-close { position: absolute; right: 0; top: 0; color: #b6b1c4; }
+.hero-pane button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  font: 300 25px/1 system-ui;
+  color: #b6b1c4;
+  cursor: pointer;
+}
+.hero-pane button:hover { color: white; background: #ffffff10; }
+.hero-pane button[aria-disabled="true"] { opacity: .4; background: none; color: #b6b1c4; cursor: default; }
+.hero-toggle svg { width: 17px; height: 17px; fill: currentColor; }
+.hero-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hero-bar output { min-width: 46px; text-align: center; font-weight: 700; color: #efedf6; }
+
+.hero-foot {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px 32px;
+  padding-inline: 8px;
+}
+.hero-hint { color: var(--label); font-size: 1rem; font-weight: 500; }
+/* There is nothing to wipe without the shaders, or without a pane. */
+:is([data-webgl="off"], [data-preview="closed"]) .hero-hint,
+[data-preview="closed"] .hero-pane { visibility: hidden; }
+
+/* ---------- examples ---------- */
+.example, .download { display: grid; align-items: center; }
+/* As tall as their content, so several can share a screen. */
+.example {
+  min-height: 0;
+  padding-block: 52px;
+  --gutter: max(16px, (100% - 1184px) / 2);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 48px;
+  padding-inline: var(--gutter);
+}
+.example:focus { outline: none; }
+.copy { position: relative; display: grid; gap: 22px; max-width: 34rem; }
+.copy > *, .download-inner > * { position: relative; }
+/* A soft pool of dusk under the words, so lit windows behind them do not eat the contrast. */
+.copy::before, .download-inner::before, .hero-intro::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -28px -32px;
+  border-radius: 60px;
+  background: rgba(18, 24, 38, .62);
+  filter: blur(30px);
+  pointer-events: none;
+}
+.hero-intro::before, [data-webgl="off"] :is(.copy, .download-inner)::before { opacity: .5; }
+h2 {
+  font-size: clamp(2.125rem, 1.5rem + 2.2vw, 3.25rem);
+  line-height: 1.12;
+  letter-spacing: -.022em;
+}
+#turn .copy p { max-width: 31rem; } /* evens out the lines around a name that cannot break */
+.together { white-space: nowrap; }
+.small-print { color: var(--label); font-size: 1rem; font-weight: 500; line-height: 1.55; }
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 0;
+  list-style: none;
+  color: var(--label);
+  font-size: .9375rem;
+  font-weight: 500;
+}
+
+/* ---------- download ---------- */
+.download {
+  justify-items: center;
+  align-content: start;
+  padding-block: clamp(28px, 6svh, 96px) 48svh; /* the copy ends above the bus shelter's roof, and the street stays in view */
+  text-align: center;
+}
+.download-inner {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: clamp(14px, 2.6svh, 28px);
+  width: min(46rem, 100% - 40px);
+}
+.download h2 { font-size: clamp(2.125rem, 1.25rem + 3.6svh, 3.25rem); }
+.download .small-print { max-width: 38rem; }
+.download img { width: clamp(60px, 10.5svh, 96px); height: auto; border-radius: 23%; box-shadow: 0 0 0 1px rgba(255, 255, 255, .09), 0 0 44px rgba(148, 143, 255, .3); }
+.download .actions { justify-content: center; }
+
+@media (min-width: 1000px) {
+  .example {
+    --gutter: max(32px, (100% - 1184px) / 2);
+    grid-template-columns: minmax(0, 1fr) 560px;
+    gap: clamp(40px, 5vw, 88px);
+  }
+  /* The cards tuck in at the real edge of the screen. */
+  /* 100vw, because a percentage in a grid column would leave out the padding. */
+  #turn { grid-template-columns: minmax(0, 1fr) calc(560px + max(32px, (100vw - 1184px) / 2)); padding-right: 0; }
+  #speakable, #media { grid-template-columns: 560px minmax(0, 1fr); }
+  :is(#speakable, #media) .demo { order: -1; }
+  :is(#speakable, #media) .copy { justify-self: end; }
+}
+@media (max-width: 999px) {
+  .example { --gutter: max(16px, (100% - 640px) / 2); }
+  #turn { padding-right: 0; }
+  #turn .copy { margin-right: var(--gutter); }
+}
+
+@media (max-width: 860px) {
+  .hero-intro { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+}
+@media (max-width: 600px) {
+  body { font-size: 1.0625rem; }
+  .hero-inner { padding-block: 24px; }
+  .hero-intro { gap: 12px; }
+  h1 { font-size: 3.5rem; }
+  .hero-line { font-size: 1.125rem; line-height: 1.45; padding-bottom: 0; }
+  .hero-pane { height: 357px; height: calc(82px + round(down, clamp(225px, 44svh - 82px, 325px), 25px)); }
+  .hero-pane .reader-text { font-size: 18px; line-height: 25px; }
+  .hero-foot { flex-direction: column; align-items: stretch; }
+  .hero-hint { text-align: center; }
+  .hero-foot .actions { justify-content: space-between; padding-inline: 0 8px; }
+  .example { gap: 32px; padding-block: 40px; }
+}
+@media (max-width: 359px) {
+  .hero-foot .actions { justify-content: center; }
+  .hero-bar :is(.slower, .faster, output) { display: none; }
+}
+@media (scripting: none) {
+  .demo { display: none; }
+  /* Ids, to win over the two-column rules above. */
+  :is(#turn, #speakable, #capture, #media) { grid-template-columns: minmax(0, 1fr); justify-items: center; padding-right: var(--gutter); }
+  :is(#turn, #speakable, #capture, #media) .copy.copy { justify-self: center; margin-right: 0; }
+  .hero-pane { height: auto; }
+  .hero-pane .reader { position: static; padding: 44px 16px 24px; }
+}
