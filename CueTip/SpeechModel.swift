@@ -165,6 +165,12 @@ struct SpeechVoice: Hashable, Sendable {
 
     var previewText: String { "Hi, I'm \(spokenName). This is how I sound." }
 
+    /// The model's voices for a picker, plus this one if it was typed: a picker needs an item for its selection.
+    @MainActor var pickerVoices: [SpeechVoice] {
+        let voices = model.engine.voices
+        return voices.contains(self) ? voices : voices + [self]
+    }
+
     @MainActor func save() {
         let origin: VoiceOrigin = model.engine.voices.contains(self) ? .listed : .typed
         UserDefaults.standard.set(id, forKey: model.voiceDefaultsKey)

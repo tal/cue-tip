@@ -109,7 +109,7 @@ private final class IconButton: NSButton {
 }
 
 /// "voices-in-my-head": the rainglass reading pane (spoken text over rainy glass, driven by ReadingPaneDriver), plus
-/// play/pause, speed and close controls.
+/// play/pause, speed, voice and close controls.
 @MainActor
 final class FloatingBarController: NSObject, NSWindowDelegate {
     private static let originDefaultsKey = "floatingBarOrigin"
@@ -117,7 +117,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     /// Sizes the collapsed pill around the grip bar; see `collapsedSize`.
     private static let pillInset: CGFloat = 18
     private static let headerHeight = GlassMetrics.gripHitHeight
-    /// The visible inset of the corner items (name, close, play/pause, faster) and of the text's sides.
+    /// The visible inset of the corner items (name, close, play/pause, voice) and of the text's sides.
     private static let cornerInset: CGFloat = 10
     private static let rowSpacing: CGFloat = 4
     private static let defaultTopInset: CGFloat = 80
@@ -181,6 +181,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private let closeButton = IconButton()
     private let speechFallbackTag = NSTextField(labelWithString: "")
     private let rateLabel = NSTextField(labelWithString: "1×")
+    private let voicePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
 
     private(set) var visibility: FloatingBarVisibility = .hidden
     private var frameSource: FrameSource = .user
@@ -329,7 +330,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         case .rateChanged:
             refreshRate()
         case .voiceChanged:
-            break // The pane shows no voice or model; Settings does.
+            refreshVoice()
         case .fallbackChanged:
             refreshHeader()
             refreshStatus()
@@ -548,6 +549,51 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         playPauseButton.image = Self.symbol(symbol, "Play or pause")
         // From idle or failed, play replays the last item from its first word (a no-op if there is none).
         if case .loading = playback.status { playPauseButton.isEnabled = false } else { playPauseButton.isEnabled = true }
+        refreshVoiceAvailability()
+    }
+
+    /// An item keeps the voice it started with, paused or not, so a pick would seem to do nothing until the next one.
+    private func refreshVoiceAvailability() {
+        switch playback.status {
+        case .idle, .failed:
+            voicePopUp.isEnabled = true
+            voicePopUp.toolTip = nil
+        case .loading, .playing, .paused:
+            voicePopUp.isEnabled = false
+            voicePopUp.toolTip = "Change the voice once this finishes, or close the pane to stop reading."
+        }
+    }
+
+    /// Lists the selected model's voices. The model itself is picked in Settings.
+    private func refreshVoice() {
+        let current = playback.voice
+        let voices = current.pickerVoices
+        voicePopUp.removeAllItems()
+        // A pop-up can only show an item of its own menu, so the current voice is always listed there.
+        for voice in voices where voice.placement == .top || voice == current {
+            // Added through the menu: `addItem(withTitle:)` would drop an earlier item with the same title.
+            let item = NSMenuItem(title: voice.displayName, action: nil, keyEquivalent: "")
+            item.representedObject = voice
+            voicePopUp.menu?.addItem(item)
+            if voice == current { voicePopUp.select(item) }
+        }
+        addOtherVoices(voices.filter { $0.placement == .submenu }, current: current)
+    }
+
+    private func addOtherVoices(_ voices: [SpeechVoice], current: SpeechVoice) {
+        guard !voices.isEmpty else { return }
+        let submenu = NSMenu()
+        for voice in voices {
+            let item = NSMenuItem(title: voice.displayName, action: #selector(voicePicked), keyEquivalent: "")
+            item.target = self
+            item.representedObject = voice
+            item.state = voice == current ? .on : .off
+            submenu.addItem(item)
+        }
+        let parent = NSMenuItem(title: "Other Voices", action: nil, keyEquivalent: "")
+        parent.submenu = submenu
+        voicePopUp.menu?.addItem(.separator())
+        voicePopUp.menu?.addItem(parent)
     }
 
     private func refreshRate() {
@@ -577,6 +623,12 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     @objc private func slowerClicked(_ sender: Any?) { playback.rate -= PlaybackController.rateStep }
     @objc private func fasterClicked(_ sender: Any?) { playback.rate += PlaybackController.rateStep }
     @objc private func closeClicked(_ sender: Any?) { dismiss() }
+
+    @objc private func voicePicked(_ sender: Any?) {
+        // An item of the submenu sends this itself, and never becomes the pop-up's selected item.
+        let item = sender as? NSMenuItem ?? voicePopUp.selectedItem
+        if let voice = item?.representedObject as? SpeechVoice { playback.selectVoice(voice) }
+    }
 
     // MARK: Panel construction
 
@@ -663,10 +715,20 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         closeButton.toolTip = "Hide"
         closeButton.contentTintColor = .secondaryLabelColor
 
+        voicePopUp.controlSize = .small
+        voicePopUp.font = .systemFont(ofSize: 11)
+        voicePopUp.isBordered = false
+        voicePopUp.setAccessibilityLabel("Voice")
+        voicePopUp.target = self
+        voicePopUp.action = #selector(voicePicked)
+        // Names from a provider can be long.
+        voicePopUp.widthAnchor.constraint(lessThanOrEqualToConstant: 150).isActive = true
+        refreshVoice()
+
         let tagRow = NSStackView(views: [nameLabel, fallbackTag, speechFallbackTag])
         tagRow.orientation = .horizontal
         tagRow.spacing = 8
-        let controls = NSStackView(views: [playPauseButton, statusLabel, slowerButton, rateLabel, fasterButton])
+        let controls = NSStackView(views: [playPauseButton, statusLabel, slowerButton, rateLabel, fasterButton, voicePopUp])
         controls.orientation = .horizontal
         controls.distribution = .fill
         controls.spacing = 10
