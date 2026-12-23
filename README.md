@@ -257,6 +257,26 @@ git push origin origin/main:release
 - The same run number is set as `CURRENT_PROJECT_VERSION` (`CFBundleVersion`) at build time. The project file keeps `1`.
 - Release notes are written by `scripts/release-notes.sh` from the commits since the previous `v*-build.*` tag (all commits for the first release). It asks `claude-haiku-5-5` through the Anthropic Messages API for a summary. Without a key, or if the call fails, the notes are the list of commit subjects. Try it locally with `scripts/release-notes.sh "<previous tag or empty>" v0.1.0-build.0`. `RELEASE_NOTES_MODE=commits` skips the API.
 
+### Homebrew
+
+```sh
+brew tap tal/tap
+brew trust --cask tal/tap/cue-tip
+brew install --cask cue-tip
+```
+
+The cask is `Casks/cue-tip.rb` in [tal/homebrew-tap](https://github.com/tal/homebrew-tap). After each release, the `homebrew` job in `release.yml` writes the new version and SHA-256 there. If only that job fails, the release is still fine: fix the cause and re-run the failed job.
+
+It pushes with a deploy key that can write to the tap and nothing else. To create or replace the key:
+
+```sh
+dir="$(mktemp -d)"
+ssh-keygen -t ed25519 -N '' -C 'cue-tip release' -f "$dir/key"
+gh repo deploy-key add "$dir/key.pub" --repo tal/homebrew-tap --title 'cue-tip release' --allow-write
+gh secret set HOMEBREW_TAP_DEPLOY_KEY --repo tal/cue-tip <"$dir/key"
+rm -r "$dir"
+```
+
 ### Auto-update
 
 cue-tip updates itself from this repo's GitHub Releases. It needs no Sparkle, appcast, signing key or extra secret.

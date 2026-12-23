@@ -21,6 +21,10 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write
+    outputs:
+      marketing_version: ${{ steps.version.outputs.marketing_version }}
+      tag: ${{ steps.version.outputs.tag }}
+      sha256: ${{ steps.zip.outputs.sha256 }}
     # On the job, not the workflow, so skipped runs from other refs don't join
     # the group. GitHub keeps one pending run per group: a newer pending
     # release replaces an older pending one instead of queuing behind it.
@@ -218,9 +222,11 @@ jobs:
           spctl --assess --type execute --verbose=4 "$APP_PATH"
 
       - name: Zip stapled app
+        id: zip
         run: |
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$OUT_DIR/$ZIP_NAME"
           (cd "$OUT_DIR" && shasum -a 256 "$ZIP_NAME" | tee "$ZIP_NAME.sha256")
+          echo "sha256=$(cut -d ' ' -f 1 "$OUT_DIR/$ZIP_NAME.sha256")" >>"$GITHUB_OUTPUT"
 
       - name: Verify zip as the updater will
         # Mirrors UpdateInstaller: unzip with ditto, exactly one cue-tip.app, the Developer ID requirement,
@@ -282,3 +288,47 @@ jobs:
             security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
           fi
           rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/developer-id.p12"
+
+  # Points the Homebrew cask in tal/homebrew-tap at the release above. Its own job, so a failure here never
+  # touches the release and can be re-run alone.
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
+    env:
+      # Private half of a deploy key with write access to tal/homebrew-tap only. See README → Homebrew.
+      TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+    steps:
+      - name: Require the deploy key
+        run: |
+          [[ -n "$TAP_DEPLOY_KEY" ]] || { echo "::error::HOMEBREW_TAP_DEPLOY_KEY is not set, see README → Homebrew"; exit 1; }
+
+      - uses: actions/checkout@v5
+        with:
+          repository: tal/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+
+      - name: Bump the cask
+        env:
+          MARKETING_VERSION: ${{ needs.release.outputs.marketing_version }}
+          TAG: ${{ needs.release.outputs.tag }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          cask=Casks/cue-tip.rb
+          # From the tag, not github.run_number, so both always name the same release.
+          version="$MARKETING_VERSION,${TAG##*-build.}"
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Bad SHA-256 '$SHA256'"; exit 1; }
+          sed -i -E \
+            -e "s/^  version \".*\"$/  version \"$version\"/" \
+            -e "s/^  sha256 \".*\"$/  sha256 \"$SHA256\"/" "$cask"
+          grep -qxF "  version \"$version\"" "$cask" && grep -qxF "  sha256 \"$SHA256\"" "$cask" \
+            || { echo "::error::Could not update $cask"; exit 1; }
+          if git diff --quiet; then echo "Already at $version"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "cue-tip $version"
+          git push
