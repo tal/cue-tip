@@ -1,0 +1,3 @@
+# Stable short link to the newest release. 302, so browsers never cache it for good.
+/download https://github.com/tal/cue-tip/releases/latest/download/cue-tip-macOS-universal.zip 302
+/download/ https://github.com/tal/cue-tip/releases/latest/download/cue-tip-macOS-universal.zip 302

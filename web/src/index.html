@@ -125,11 +125,26 @@
     <div class="download-inner">
       <img src="assets/icon-256.png" width="96" height="96" alt="" loading="lazy">
       <h2 id="download-title">Okay, go touch some rain 🌧️</h2>
-      <div class="actions">
-        <a class="button" href="https://github.com/tal/cue-tip/releases/latest/download/cue-tip-macOS-universal.zip">Download for Mac 💾</a>
-        <a class="text-link" href="https://github.com/tal/cue-tip"><span>GitHub</span></a>
+      <div class="install">
+        <section aria-labelledby="install-zip">
+          <h3 id="install-zip">The clicky way 🖱️</h3>
+          <a class="button" href="https://github.com/tal/cue-tip/releases/latest/download/cue-tip-macOS-universal.zip">Download for Mac 💾</a>
+          <ol>
+            <li>Open the zip</li>
+            <li>Drag cue-tip into Applications</li>
+            <li>Open it and look up. It lives in your menu bar</li>
+          </ol>
+        </section>
+        <section aria-labelledby="install-brew">
+          <h3 id="install-brew">The Homebrew way 🍺</h3>
+          <pre tabindex="0" aria-label="Homebrew commands"><code>brew tap tal/tap
+brew trust --cask tal/tap/cue-tip
+brew install --cask cue-tip</code></pre>
+          <p>Paste that into Terminal. The middle line is you telling Homebrew we're cool 🤝</p>
+        </section>
       </div>
-      <p class="small-print">macOS 14 or later. It works with the voices already on your Mac, no API key needed. Got a key for Inworld, Cartesia or ElevenLabs? Fancy. Those work too ✨</p>
+      <a class="text-link" href="https://github.com/tal/cue-tip"><span>GitHub</span></a>
+      <p class="small-print">macOS 14 or later. It updates itself either way. It works with the voices already on your Mac, no API key needed. Got a key for Inworld, Cartesia or ElevenLabs? Fancy. Those work too ✨</p>
     </div>
   </section>
 </main>

@@ -21,6 +21,8 @@ npm run deploy      # publishes src/ to cuetip.dev
 
 `cloudflare.config.ts` sets the account, the Worker name (`cue-tip-web`) and the domain.
 
+`src/_redirects` sends <https://cuetip.dev/download> to the newest GitHub release's zip. Cloudflare applies it, so it does nothing on the local server.
+
 ## Rules
 
 | Rule | Detail |
