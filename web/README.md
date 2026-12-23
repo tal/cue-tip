@@ -27,11 +27,12 @@ npm run deploy      # publishes src/ to cuetip.dev
 
 | Rule | Detail |
 |---|---|
+| The city scrolls with the page | No parallax: it moves exactly as far as the text, as if printed on the page. |
 | Native scrolling only | No snapping, no wheel or touchmove handlers, no `preventDefault` on scroll keys. Space scrolls the page. The hero pane is `touch-action: pan-y`: sideways drags wipe, vertical swipes scroll. |
 | Silent | Nothing makes sound. "Speaking" is only the word highlight advancing. |
 | No booleans for state | String unions, documented in JSDoc: `'playing' \| 'paused'`. |
 | No external requests | No web fonts, CDNs or analytics. |
-| Reduce Motion | Rain, parallax, the wiper and card slides hold still. Words still advance, one at a time, with no sweep. |
+| Reduce Motion | Rain, the wiper and card slides hold still. Words still advance, one at a time, with no sweep. |
 | Reduce Transparency | Smoked, nearly opaque glass. |
 | No JavaScript | The hero shows the whole story and the demos are hidden. |
 | No WebGL 2, or only in software | A CSS skyline replaces the city, and nearly opaque panels replace the glass. Everything still works. The same happens when frames stay over 50 ms at the lowest resolution. |
@@ -55,7 +56,7 @@ npm run deploy      # publishes src/ to cuetip.dev
 ### The canvas
 
 - One canvas behind the page draws the city and every pane of glass. The text on the glass is ordinary DOM.
-- The canvas is `position: absolute` and moved to `scrollY` every frame, not `fixed`. Browsers scroll before scripts run, so a fixed canvas would lag and the glass would slide around under its text. This way the glass is always stuck to the page, and any lag shows only in the city, where the parallax hides it. The canvas is taller than the viewport and leans towards the scroll direction, so normal scrolling never uncovers an edge. After a sudden jump the CSS dusk gradient behind it shows for a frame.
+- The canvas is `position: absolute` and moved to `scrollY` every frame, not `fixed`. Browsers scroll before scripts run, so a fixed canvas would lag and the glass would slide around under its text. This way the glass is always stuck to the page, and so is the city. The canvas is taller than the viewport and leans towards the scroll direction, so normal scrolling never uncovers an edge. After a sudden jump the CSS dusk gradient behind it shows for a frame.
 - Glass refracts the city only. It can't show page elements behind it, so never lay a pane of glass over other content.
 
 ### The city
@@ -64,12 +65,13 @@ npm run deploy      # publishes src/ to cuetip.dev
 
 ```glsl
 uniform vec3 uRoom;   // viewport heights. x: half the window's width, y: the page's side margin, z: what is free around the middle; 0 with one column
-// p: viewport heights. x = 0 is the middle of the screen; y = 0 is the bottom of the street, WORLD_HEIGHT the top of the hero's view. The canvas overhangs, so paint a little past both ends.
+uniform float uExtra; // viewport heights of floors added in the middle, so the painting is as tall as the page
+// p: viewport heights. x = 0 is the middle of the screen; y = 0 is the bottom of the street, WORLD_HEIGHT + uExtra the top of the page. The canvas overhangs, so paint a little past both ends.
 // t: seconds. px: size of one output pixel in the same units, for antialiasing.
 vec3 city(vec2 p, float t, float px);
 ```
 
-The stage renders the full city and its blur once per viewport size, with traffic and lights held at a fixed instant. The blur is a disc that favours bright pixels, so lights behind fogged glass turn into round coins. Neon signs hang only in `uRoom`, where the page has no text or controls, and are left out where they do not fit. Rain, glass and the camera animate independently. The camera shows one viewport height. At the top of the page it looks at the top of the world; at the bottom of the page it has come down to the street. `js/gl/stage.js` exports the hash helpers as `COMMON_GLSL` and puts them before `SCENE_GLSL`.
+The stage renders the full city and its blur once per page size (it repaints when the page gets longer, or more than a fifth of a window shorter), with traffic and lights held at a fixed instant. The blur is a disc that favours bright pixels, so lights behind fogged glass turn into round coins. Neon signs hang only in `uRoom`, where the page has no text or controls, and are left out where they do not fit. They repeat every 2.1 windows, mirrored in turn. Only the rain and the glass animate. The skyline is at the top of the page and the street at the bottom; `city_fold` stretches the colours in between. `js/gl/stage.js` exports the hash helpers as `COMMON_GLSL` and puts them before `SCENE_GLSL`.
 
 ### Panes of glass
 

@@ -95,7 +95,7 @@ uniform sampler2D uCity;
 uniform sampler2D uSoft;
 uniform vec4 uCityUV;
 uniform float uViewBottom;   // canvas space
-uniform float uScroll;       // how far the page has scrolled, for the rain's own parallax
+uniform float uScroll;       // how far the page has scrolled, so the rain moves with it
 uniform float uRainTime;
 out vec4 outColor;
 
@@ -116,9 +116,9 @@ void main() {
   vec2 uv = P * uCityUV.xy + uCityUV.zw;
   vec3 col = texture(uCity, uv).rgb;
   vec2 v = vec2(P.x, P.y - uViewBottom);
-  float rain = streaks(v - vec2(0, uScroll * 0.45), vec2(13, 260), 760.0, 0.75, 70.0, 0.42, 1.0) * 0.45
-             + streaks(v - vec2(0, uScroll * 0.60), vec2(29, 420), 1150.0, 0.95, 120.0, 0.40, 2.0) * 0.75
-             + streaks(v - vec2(0, uScroll * 0.80), vec2(83, 760), 1700.0, 1.25, 210.0, 0.38, 3.0);
+  float rain = streaks(v - vec2(0, uScroll), vec2(13, 260), 760.0, 0.75, 70.0, 0.42, 1.0) * 0.45
+             + streaks(v - vec2(0, uScroll), vec2(29, 420), 1150.0, 0.95, 120.0, 0.40, 2.0) * 0.75
+             + streaks(v - vec2(0, uScroll), vec2(83, 760), 1700.0, 1.25, 210.0, 0.38, 3.0);
   // the streaks catch the light around them
   col += rain * (texture(uSoft, uv).rgb * 0.42 + vec3(0.035, 0.040, 0.048));
   col += (h12(gl_FragCoord.xy) - 0.5) / 255.0;   // hides banding in the sky
@@ -315,14 +315,17 @@ export async function createStage(canvas, { room = () => ({ margin: 0, gap: 0 })
     }
     Object.assign(size, { width, view, over, height, pixelWidth, pixelHeight });
 
-    const tall = view * WORLD_HEIGHT + 2 * over;
+    // The city is as tall as the page. Small changes in the page's length do not repaint it.
+    const wanted = Math.max(bodyBottom, view * WORLD_HEIGHT);
+    const page = city && city.view === view && city.page >= wanted && city.page < wanted + view * 0.2 ? city.page : Math.ceil(wanted);
+    const tall = page + 2 * over;
     // Bound both dimensions and the memory used by the half-float texture and its mipmaps.
     const texels = Math.min(window.devicePixelRatio || 1, 1.15, maxTexture / Math.max(width, tall),
-      Math.sqrt(5_000_000 / (width * tall)));
-    const key = `${width} ${view} ${texels}`;
+      Math.sqrt(8_000_000 / (width * tall)));
+    const key = `${width} ${view} ${page} ${texels}`;
     if (city?.key !== key) {
       dropCity();
-      city = makeCity(key, texels, tall);
+      city = makeCity(key, texels, tall, page);
       paintCity();
     }
     return bodyBottom;
@@ -331,14 +334,14 @@ export async function createStage(canvas, { room = () => ({ margin: 0, gap: 0 })
   // Cache the full camera path, including the canvas overhang.
   let camera = -1;
 
-  function makeCity(key, texels, tall) {
+  function makeCity(key, texels, tall, page) {
     const width = Math.ceil(size.width * texels);
     const height = Math.ceil(tall * texels);
     const levels = Math.min(CITY_LEVELS, 1 + Math.floor(Math.log2(Math.max(width, height))));
     const softWidth = Math.ceil(size.width / SOFT_STEP);
     const softHeight = Math.ceil(tall / SOFT_STEP);
     return {
-      key, texels, width, height,
+      key, texels, width, height, page, view: size.view,
       image: makeTarget(gl, resources.cityFormat, width, height, levels),
       soft: makeTarget(gl, resources.cityFormat, softWidth, softHeight, 1),
       bottom: -size.over / size.view,
@@ -363,6 +366,7 @@ export async function createStage(canvas, { room = () => ({ margin: 0, gap: 0 })
     const { margin, gap } = room();
     gl.uniform3f(shader.at.uRoom, size.width / 2 / size.view, margin / size.view, gap / size.view);
     gl.uniform1f(shader.at.uTime, 40);
+    gl.uniform1f(shader.at.uExtra, city.page / size.view - WORLD_HEIGHT);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     gl.activeTexture(gl.TEXTURE0);
@@ -615,12 +619,8 @@ export async function createStage(canvas, { room = () => ({ margin: 0, gap: 0 })
     size.top = Math.round(clamp(scroll - size.over + lead, 0, Math.max(0, bodyBottom - size.height)) * dpr) / dpr;
     canvas.style.transform = `translate3d(0, ${size.top}px, 0)`;
 
-    // Down the page is down the city. Under Reduce Motion the city holds still, at the skyline.
-    const travel = WORLD_HEIGHT - 1;
-    const progress = clamp(scroll / Math.max(1, bodyBottom - window.innerHeight), 0, 1);
-    const target = motion === 'animated' ? (1 - progress) * travel : travel * 0.8;
-    camera = camera < 0 || motion === 'still' ? target : camera + (target - camera) * (1 - Math.exp(-dt * 11));
-    if (Math.abs(target - camera) < 1e-5) camera = target;
+    // The city is part of the page: it scrolls exactly as far as the text does.
+    camera = (city.page - scroll - size.view) / size.view;
     gl.disable(gl.BLEND);
 
     // Read the DOM and the panes' state, then update the masks before the canvas is bound.
@@ -653,7 +653,7 @@ export async function createStage(canvas, { room = () => ({ margin: 0, gap: 0 })
     gl.useProgram(program);
     setCityUniforms(at);
     gl.uniform1f(at.uViewBottom, viewBottom());
-    gl.uniform1f(at.uScroll, motion === 'animated' ? scroll : 0);
+    gl.uniform1f(at.uScroll, scroll);
     gl.uniform1f(at.uRainTime, clock % RAIN_PERIOD);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 

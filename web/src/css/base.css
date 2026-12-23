@@ -145,8 +145,11 @@ kbd { font: inherit; font-weight: 600; letter-spacing: .06em; white-space: nowra
 
 /* Without WebGL: a small skyline with soft lights and falling rain, drawn with two inline images. */
 .city-skyline {
-  position: fixed;
-  inset: 0;
+  position: absolute;   /* scrolls with the page, like the painted city */
+  inset: 0 0 auto;
+  height: 100vh;
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+          mask-image: linear-gradient(to bottom, #000 70%, transparent);
   opacity: .8;
   filter: blur(2.5px);
   background:

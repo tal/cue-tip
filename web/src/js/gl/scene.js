@@ -2,10 +2,11 @@
 // bottom. Layers are drawn front to back and stop once a pixel is covered, so hidden ones cost nothing.
 // Needs COMMON_GLSL (h11, h12, h22, ss, sdRB, vnoise) in front of it, and the room the page leaves free in uRoom.
 
-/** How much of the painting the page shows, in viewport heights. The sky goes on above it, for the canvas's overhang. */
+/** The painting's height without extra floors, in viewport heights. `uExtra` adds floors until it is as tall as the page. */
 export const WORLD_HEIGHT = 2.08;
 
 export const SCENE_GLSL = /* glsl */ `
+uniform float uExtra;            // viewport heights of extra floors, so the painting is as tall as the page
 uniform vec3 uRoom;             // x: half the view's width, y: the page's side margin, z: what is free around its middle; 0 with one column
 const float city_XC = -.05;     // middle of the avenue
 const float city_HOR = .43;     // where the avenue vanishes
@@ -43,6 +44,9 @@ float city_bokeh(vec2 d, float r, float a) {
   float l = length(d);
   return ss(r + a, r - a, l) * (.62 + .38 * ss(.5, 1., l / r)) + .20 * exp(-l / (r * 1.9));
 }
+
+// Where a height would be without the extra floors. The street and the skyline keep their size; the middle stretches.
+float city_fold(float y) { return y < .75 ? y : (y > 1. + uExtra ? y - uExtra : .75 + (y - .75) * .25 / (.25 + uExtra)); }
 
 // Mist between the buildings: slate up high, coral behind the skyline, amber down in the avenue.
 vec3 city_haze(vec2 p) {
@@ -119,6 +123,10 @@ vec4 city_row(vec2 p, float t, float px, float seed, vec3 size, vec4 shape, floa
   float u = ax - shape.z;
   float a = max(size.z, px * .8);
   float F = size.y;
+  float folded = city_fold(p.y);
+  // Taller buildings that still lean as much at the roof as they did.
+  rise *= (shape.x - city_HOR) / (shape.x - city_HOR + uExtra);
+  shape.x += uExtra;
   // Facades lean away from the vanishing point: everything above the horizon grows towards the sides.
   float grow = 1. + rise * ax;
   float roof = shape.x + shape.y + F * 2.6;
@@ -202,7 +210,7 @@ vec4 city_row(vec2 p, float t, float px, float seed, vec3 size, vec4 shape, floa
     // Lights gather in patches, so the walls read as homes and not as noise.
     float patch_ = ss(.30, .78, city_noise(key * vec2(.42, .30)));
     // More people are home behind the hero's pane, so its fogged glass has lights to blur.
-    float lit = city_lit(key, rnd.y, chance * (.25 + 1.65 * patch_) + .22 * city_gauss(p.y - 1.42, .20) * city_gauss(ax, .5), t);
+    float lit = city_lit(key, rnd.y, chance * (.25 + 1.65 * patch_) + .22 * city_gauss(folded - 1.42, .20) * city_gauss(ax, .5), t);
     vec2 e = pane - abs(q);
     vec2 m = smoothstep(-a / cell, a / cell, e);
     float glass = m.x * m.y;
@@ -253,7 +261,7 @@ vec4 city_row(vec2 p, float t, float px, float seed, vec3 size, vec4 shape, floa
     cloth *= .82 + .20 * ss(.40, .60, abs(fract(fx * 7.) - .5) * 2.) + on * .35 * ss(.44, .42, y);
     c = mix(c, cloth, awn * .9);
   }
-  return vec4(mix(c, haze, clamp(air * (1. + .6 * ss(1.05, .45, p.y)), 0., .93)), cover);
+  return vec4(mix(c, haze, clamp(air * (1. + .6 * ss(1.05, .45, folded)), 0., .93)), cover);
 }
 
 // The landmark at the end of the avenue.
@@ -396,7 +404,7 @@ vec3 city_ground(vec2 p, float t, float px, vec3 haze) {
   float d = city_CURB + .02 - p.y;
   vec3 r = haze * vec3(1.05, .85, .75) * .62 * exp(-depth * 3.0) * city_gauss(wx - city_XC, .10 + depth * .42);
   r += vec3(1., .70, .46) * .34 * city_shop(wx, .4) * exp(-max(d, 0.) * 8.) * ss(.02, .10, abs(wx - city_XC) - .10);
-  r += city_VIOLET * .30 * city_smear(wx - (uRoom.z == 0. ? city_dropAt().x : -.07), .024, d, .26);
+  r += city_VIOLET * .30 * step(.001, uRoom.z) * city_smear(wx + .07, .024, d, .26);
   r += vec3(.95, .62, .72) * .50 * city_smear(wx - .190, .026, d, .12);
   r += city_CORAL * .34 * step(.75, city_signScale()) * city_smear(wx + city_signX(), .040, d, .24);
   r += city_AMBER * .46 * city_smear(wx + .43, .020, d, .24);
@@ -546,7 +554,8 @@ void city_avenue(vec2 p, float t, float px, inout vec3 c, inout vec3 glow) {
 
 // p: viewport heights, x = 0 in the middle, y = 0 at the bottom of the street. t: seconds. px: one output pixel.
 vec3 city(vec2 p, float t, float px) {
-  vec3 haze = city_haze(p);
+  vec2 f = vec2(p.x, city_fold(p.y));
+  vec3 haze = city_haze(f);
   vec3 col = vec3(0.), glow = vec3(0.), over = vec3(0.);
   float left = 1.;                                                     // how much still shows through
   // A slight wobble, so no edge is ruler straight.
@@ -578,8 +587,8 @@ vec3 city(vec2 p, float t, float px) {
     vec3 back;
     if (p.y < city_HOR) back = city_ground(p, t, px, haze);
     else {
-      back = p.y > 1.45 ? city_sky(p, t) : haze;
-      back = mix(back, mix(haze, vec3(.32, .28, .41), .35), .72 * city_spire(p, max(.0026, px)) * ss(1.0, 1.45, p.y));
+      back = f.y > 1.45 ? city_sky(f, t) : haze;
+      back = mix(back, mix(haze, vec3(.32, .28, .41), .35), .72 * city_spire(f, max(.0026, px)) * ss(1.0, 1.45, f.y));
     }
     col += left * back;
   }
@@ -593,14 +602,17 @@ vec3 city(vec2 p, float t, float px) {
     city_lane(p, t, px, .045, 1., 1.45, .0190, 2., col, over);
   }
   // Warning lights right behind the hero's pane: the red coins in its fogged glass.
-  for (int i = 0; i < 3 && p.y > 1.3 && p.y < 1.7; i++) {
-    vec2 d = p - (i == 0 ? vec2(-.255, 1.560) : (i == 1 ? vec2(.105, 1.475) : vec2(.330, 1.425)));
+  for (int i = 0; i < 3 && f.y > 1.3 && f.y < 1.7; i++) {
+    vec2 d = f - (i == 0 ? vec2(-.255, 1.560) : (i == 1 ? vec2(.105, 1.475) : vec2(.330, 1.425)));
     float a = max(.0012, px * .8);
     col = mix(col, vec3(.07, .075, .12), ss(a, -a, abs(d.x) - .0014) * step(d.y, 0.) * step(-.055, d.y));
     over += city_RED * 1.15 * city_bokeh(d, .0062, .0015);
   }
   vec3 sign = vec3(0.);
-  city_neon(p, t, px, col, sign);
+  // The signs hang again every couple of screens, mirrored in turn.
+  float block_ = floor((p.y - .40) / 2.1);
+  // With one column the lowest one would hang behind the download steps, so it is left out.
+  if (block_ * 2.1 <= uExtra && (block_ > 0. || uRoom.z > 0. || uRoom.y > city_SIGN * .75)) city_neon(vec2(mod(block_, 2.) > .5 ? -p.x : p.x, p.y - max(block_, 0.) * 2.1), t, px, col, sign);
   over += glow + sign;
   col += over * (1. - .35 * col);
 
