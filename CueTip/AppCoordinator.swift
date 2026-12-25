@@ -222,6 +222,8 @@ final class AppCoordinator {
             bar.setStatusMessage("Grant Accessibility access to cue-tip to read selections")
         case .empty:
             NSSound.beep()
+        case .busy:
+            break
         }
     }
 }

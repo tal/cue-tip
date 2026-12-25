@@ -522,6 +522,7 @@ final class PlaybackController {
             }
         }
         guard token == generation else { throw CancellationError() }
+        aligner?.finishRequest()
         try player.endRequest()
         showPlayingIfStarted(player)
         // Text without a single letter or digit may have nothing to say.

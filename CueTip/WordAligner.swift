@@ -49,6 +49,9 @@ struct WordAligner {
     private var entries: [Entry] = []
     private var cursor = 0
     private var consecutiveMisses = 0
+    /// Words that may begin a token spoken as several words, on the player's timeline, kept until a later batch of the
+    /// same request brings the rest.
+    private var unfinished: (words: [WordTiming], textRange: NSRange)?
 
     init(text: String) {
         tokens = WordAligner.tokenize(text)
@@ -58,16 +61,57 @@ struct WordAligner {
     /// never match a word in the next request. The search window widens by 6 for each consecutive miss
     /// (capped at 64), so expansions the TTS adds ("twenty twenty six" for "2026") or text it skips do not
     /// freeze the highlight.
+    ///
+    /// A token the engine splits ("pass.One" spoken as "pass." and "One") is matched by its parts together. Missing it
+    /// would leave the parts to match the same words further on, and the highlight would run ahead of the voice.
     mutating func align(_ words: [WordTiming], in textRange: NSRange, timeOffset: TimeInterval) {
-        let end = NSMaxRange(textRange)
         while cursor < tokens.count, tokens[cursor].range.location < textRange.location {
             cursor += 1
             consecutiveMisses = 0
         }
-        for word in words {
+        var words = words.map {
+            WordTiming(word: $0.word, start: $0.start + timeOffset, end: max($0.start, $0.end) + timeOffset)
+        }
+        if let unfinished, unfinished.textRange == textRange { words = unfinished.words + words }
+        unfinished = nil
+        match(words, in: textRange, delivery: .partial)
+    }
+
+    /// Matches words still held for the rest of a token, once their request has delivered all its words.
+    mutating func finishRequest() {
+        guard let held = unfinished else { return }
+        unfinished = nil
+        match(held.words, in: held.textRange, delivery: .complete)
+    }
+
+    /// Whether more words of the same request can follow.
+    private enum Delivery { case partial, complete }
+
+    /// `words` are on the player's timeline.
+    private mutating func match(_ words: [WordTiming], in textRange: NSRange, delivery: Delivery) {
+        let end = NSMaxRange(textRange)
+        var next = 0
+        while next < words.count {
             guard cursor < tokens.count, NSMaxRange(tokens[cursor].range) <= end else { break }
+            let word = words[next]
             let key = WordAligner.normalize(word.word)
-            guard !key.isEmpty else { continue }
+            guard !key.isEmpty else {
+                next += 1
+                continue
+            }
+            switch Self.join(words[next...], into: tokens[cursor].normalized) {
+            case .whole(let last):
+                consecutiveMisses = 0
+                insert(Entry(index: cursor, start: word.start, end: words[last].end, range: tokens[cursor].range))
+                cursor += 1
+                next = last + 1
+                continue
+            case .unfinished where delivery == .partial:
+                unfinished = (Array(words[next...]), textRange)
+                return
+            case .unfinished, .different:
+                next += 1
+            }
             let window = min(Self.maxWindow, Self.lookahead + consecutiveMisses * Self.missWidening)
             let limit = min(tokens.count, cursor + window)
             guard let hit = (cursor..<limit).first(where: {
@@ -79,12 +123,31 @@ struct WordAligner {
             consecutiveMisses = 0
             insert(Entry(
                 index: hit,
-                start: word.start + timeOffset,
-                end: max(word.start, word.end) + timeOffset,
+                start: word.start,
+                end: word.end,
                 range: tokens[hit].range
             ))
             cursor = hit + 1
         }
+    }
+
+    private enum Join {
+        /// The words up to and including the one at `last` make up the token.
+        case whole(last: Int)
+        /// Every word fits so far, but the token goes on.
+        case unfinished
+        case different
+    }
+
+    /// Whether the first words, one or several, spell out `token`.
+    private static func join(_ words: ArraySlice<WordTiming>, into token: String) -> Join {
+        var joined = ""
+        for index in words.indices {
+            joined += normalize(words[index].word)
+            if joined == token { return .whole(last: index) }
+            guard token.hasPrefix(joined) else { return .different }
+        }
+        return .unfinished
     }
 
     /// Forgets the words of a request that failed partway and were not fully delivered, so another request can speak them.
@@ -94,6 +157,7 @@ struct WordAligner {
     mutating func discardWords(after time: TimeInterval, textOffset: Int) -> Int {
         entries.removeAll { $0.range.location >= textOffset && $0.end > time + Self.deliveredTolerance }
         consecutiveMisses = 0
+        unfinished = nil
         guard let last = entries.filter({ $0.range.location >= textOffset }).max(by: { $0.index < $1.index }) else {
             cursor = tokens.firstIndex { $0.range.location >= textOffset } ?? tokens.count
             return textOffset
