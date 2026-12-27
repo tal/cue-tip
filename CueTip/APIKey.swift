@@ -4,6 +4,7 @@ enum APIKey: String, CaseIterable {
     case inworld = "INWORLD_API_KEY"
     case cartesia = "CARTESIA_API_KEY"
     case elevenLabs = "ELEVENLABS_API_KEY"
+    case gemini = "GEMINI_API_KEY"
     case anthropic = "ANTHROPIC_API_KEY"
 
     /// Where requests get the key from.
@@ -14,6 +15,7 @@ enum APIKey: String, CaseIterable {
         case .inworld: return "Inworld"
         case .cartesia: return "Cartesia"
         case .elevenLabs: return "ElevenLabs"
+        case .gemini: return "Gemini"
         case .anthropic: return "Anthropic"
         }
     }

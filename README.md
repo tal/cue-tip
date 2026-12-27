@@ -71,9 +71,9 @@ The floating bar shows the spoken text over the glass. The spoken line stays on 
 
 ## API keys
 
-Open cue-tip’s menu bar icon and choose **Settings…**. In **Speech**, select **Inworld**, **Inworld Flash** (same key), **Cartesia** or **ElevenLabs**, paste its key and click **Save**. The **Anthropic API key** for Speakable rewrites is in **Playback → Speakable Rewrites**. The fields mask the keys, and cue-tip stores them in its local `UserDefaults` preferences. New requests pick up saved changes immediately.
+Open cue-tip’s menu bar icon and choose **Settings…**. In **Speech**, select **Inworld**, **Inworld Flash** (same key), **Cartesia**, **ElevenLabs** or **Gemini** (**Gemini Flash-Lite** uses the same key), paste its key and click **Save**. The **Anthropic API key** for Speakable rewrites is in **Playback → Speakable Rewrites**. The fields mask the keys, and cue-tip stores them in its local `UserDefaults` preferences. New requests pick up saved changes immediately.
 
-To remove a saved key, clear its field and click **Remove**. For an empty field, the bundled helper still checks its environment for `INWORLD_API_KEY`, `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY` or `ANTHROPIC_API_KEY`, then checks the existing `.env` files. Kokoro, Siri and System Voice need no key. When the selected speech model cannot speak (no key, no quota, offline, Kokoro not downloaded), the System Voice takes over from that point and the floating bar says why. Your selected model does not change. Without an Anthropic key, playback uses locally stripped text when a rewrite is unavailable.
+To remove a saved key, clear its field and click **Remove**. For an empty field, the bundled helper still checks its environment for `INWORLD_API_KEY`, `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`, then checks the existing `.env` files. Kokoro, Siri and System Voice need no key. When the selected speech model cannot speak (no key, no quota, offline, Kokoro not downloaded), the System Voice takes over from that point and the floating bar says why. Your selected model does not change. Without an Anthropic key, playback uses locally stripped text when a rewrite is unavailable.
 
 ## Response cards
 
@@ -118,9 +118,9 @@ Each queued response gets a card of the reading pane's rainy glass that slides i
 
 | Setting | What it does |
 |---|---|
-| Speech model | Inworld (default), Inworld Flash, Cartesia, ElevenLabs, Kokoro, Siri or System Voice, the last three on this Mac (remembered). |
-| Voice | The selected model's voices, remembered per model. In Settings they're a table with each voice's name, its variant (accent, or language and region), its gender (Female, Male or Neutral, as its maker labels it; blank when unknown, as for macOS voices it hasn't labelled) and a ▶︎ button that plays a short sample. Voices that can't be used yet are greyed out and can't be picked: every voice of a model that needs an API key or a download, and Siri voices that aren't on this Mac yet. Those rows have a download button instead of ▶︎: it turns into a spinner with the download's speed and a cancel button, and any number of downloads can run at once. A Kokoro row's button downloads the model, which brings every Kokoro voice. Inworld and Inworld Flash have eight female voices: Aoife (Irish, default), Evelyn, Heather, Joanne and Sarah (American), and Indi, Seraphine and Tahlia (Australian). Their **Custom** row, at the bottom of the table, shows a field for any other Inworld voice ID, such as a cloned voice: type it and press Return. ElevenLabs shows the accent and gender your account labels each voice with. Also on the floating bar, where the voice picker is off while something is being read or paused, because a response keeps the voice it started with. There, picking one speaks a short sample unless something is playing. |
-| Speed | 0.75× to 3× in 0.25 steps (remembered). Also on the floating bar. Inworld (0.8–1.5×), Cartesia (0.6–1.5×), ElevenLabs (0.7–1.2×) and Kokoro (0.5–2×) speak as close to it as they can themselves, and cue-tip speeds up or slows down the rest; Apple and Siri voices speak at normal speed and cue-tip does all of it. A change applies at once, and later requests are made at the new speed. |
+| Speech model | Inworld (default), Inworld Flash, Cartesia, ElevenLabs, Gemini, Gemini Flash-Lite, Kokoro, Siri or System Voice, the last three on this Mac (remembered). |
+| Voice | The selected model's voices, remembered per model. In Settings they're a table with each voice's name, its variant (accent, or language and region), its gender (Female, Male or Neutral, as its maker labels it; blank when unknown, as for macOS voices it hasn't labelled) and a ▶︎ button that plays a short sample. Voices that can't be used yet are greyed out and can't be picked: every voice of a model that needs an API key or a download, and Siri voices that aren't on this Mac yet. Those rows have a download button instead of ▶︎: it turns into a spinner with the download's speed and a cancel button, and any number of downloads can run at once. A Kokoro row's button downloads the model, which brings every Kokoro voice. Inworld and Inworld Flash have eight female voices: Aoife (Irish, default), Evelyn, Heather, Joanne and Sarah (American), and Indi, Seraphine and Tahlia (Australian). Their **Custom** row, at the bottom of the table, shows a field for any other Inworld voice ID, such as a cloned voice: type it and press Return. ElevenLabs shows the accent and gender your account labels each voice with. Gemini and Gemini Flash-Lite have Google's 30 voices, with Kore as the default, and a **Custom** row for any other Gemini voice ID. Also on the floating bar, where the voice picker is off while something is being read or paused, because a response keeps the voice it started with. There, picking one speaks a short sample unless something is playing. |
+| Speed | 0.75× to 3× in 0.25 steps (remembered). Also on the floating bar. Inworld (0.8–1.5×), Cartesia (0.6–1.5×), ElevenLabs (0.7–1.2×) and Kokoro (0.5–2×) speak as close to it as they can themselves, and cue-tip speeds up or slows down the rest; Gemini has no speed setting, so cue-tip does all of it, as it does for Apple and Siri voices. A change applies at once, and later requests are made at the new speed. |
 | Auto-Advance to Next Response | Off by default. Opens the next waiting response when one finishes naturally (remembered) |
 | Highlight Color | Color of the word being spoken and the glow behind it: Amber (default), Coral, Pink, Violet, Blue, Mint or a custom color (remembered). **Reset** in the glass tuning panel also resets it. |
 | Glass Tuning… | Opens the glass tuning panel |
@@ -133,9 +133,19 @@ The main window lists items grouped by Claude session, with a detail pane, a Spe
 |---|---|---|
 | Inworld (default), Cartesia, ElevenLabs | In the cloud | An API key |
 | Inworld Flash | In the cloud | The Inworld API key. Faster and cheaper than Inworld, but without steered delivery: responses that arrive while it is selected are rewritten without steering tags. |
+| Gemini, Gemini Flash-Lite | In the cloud | A Gemini API key (the same key for both). Gemini gets clean text, without delivery cues. See below. |
 | Kokoro | On this Mac | Apple silicon, a download of about 216 MB (**Settings → Speech**), and English text. Not offered on macOS 26.4 and 26.5, where Core ML crashes on it. |
 | Siri | On this Mac | A Siri voice that is on this Mac (see below) |
 | System Voice | On this Mac | Nothing. It also takes over when another model fails. |
+
+#### Gemini
+
+- A free key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) works. Paste it under **Settings → Speech**.
+- With a free key, Google can use the text you send to improve its products, and people may review it. Your Claude and Codex replies would be that text.
+- Free-tier daily limits are low (users report about 10 requests a day per model), so a long day of speech can run out. Then the System Voice takes over, as it does for other models.
+- Gemini gives no word times, so highlighting is estimated from the sound. Speech starts once the first sentence has arrived, which is a little later than the other models.
+- Each request covers one chunk of text (up to 3,500 characters), not one sentence.
+- `scripts/check-gemini.sh` checks both models end to end. It needs a Gemini key (in the environment or `.env`), `whisper-cli`, a Whisper model and `ffmpeg`. It makes up to one request per model and reuses the last answers while nothing changed; `--live` always makes new requests.
 
 Siri and System Voice are both from Apple:
 

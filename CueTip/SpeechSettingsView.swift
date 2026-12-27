@@ -35,7 +35,8 @@ struct SpeechSettingsView: View {
                 setupRow
                 voiceTable
                 if case .accepted(let prompt) = model.engine.customVoices, voiceChoice == .custom {
-                    CustomVoiceRow(current: selection.voice, listed: selection.voices, prompt: prompt) { id in
+                    CustomVoiceRow(current: selection.voice, listed: selection.voices, prompt: prompt,
+                                   hint: customVoiceHint.field) { id in
                         guard let voice = model.engine.customVoice(id: id) else { return .rejected }
                         playback.selectVoice(voice, .silent)
                         return .accepted
@@ -80,6 +81,17 @@ struct SpeechSettingsView: View {
         }
     }
 
+    /// Where a typed voice ID can come from, for the Custom row and the field below the table.
+    private var customVoiceHint: (row: String, field: String) {
+        switch model {
+        case .gemini, .geminiFlashLite:
+            return ("A voice ID from Google’s voice library.", "Any voice from Google’s voice library.")
+        case .inworld, .inworldFlash, .cartesia, .elevenLabs, .kokoro, .siri, .apple:
+            return ("A voice ID from your account, such as a cloned voice.",
+                    "Any voice from your account, such as a cloned one.")
+        }
+    }
+
     /// What the model needs before it can speak.
     @ViewBuilder private var setupRow: some View {
         if let key = model.apiKey {
@@ -89,6 +101,10 @@ struct SpeechSettingsView: View {
         switch model {
         case .kokoro: KokoroSettingsRow(store: kokoro)
         case .siri: SiriSettingsRow(siri: siri)
+        case .gemini, .geminiFlashLite:
+            Text("With a free Gemini key, Google can use the text to improve its products, and people may review it. "
+                 + "Free keys also have low daily limits.")
+                .settingsFooter()
         case .inworld, .inworldFlash, .cartesia, .elevenLabs, .apple: EmptyView()
         }
     }
@@ -108,7 +124,7 @@ struct SpeechSettingsView: View {
         switch model {
         case .kokoro: return SpeechModelStatus(kokoro.state)
         case .siri: return SpeechModelStatus(siri)
-        case .inworld, .inworldFlash, .cartesia, .elevenLabs, .apple: return .ready
+        case .inworld, .inworldFlash, .cartesia, .elevenLabs, .gemini, .geminiFlashLite, .apple: return .ready
         }
     }
 
@@ -125,7 +141,7 @@ struct SpeechSettingsView: View {
             TableColumn("Variant") { row in
                 Text(row.variant).foregroundStyle(.secondary).help(row.help)
             }
-            .width(96)
+            .width(108)
             TableColumn("Gender") { row in
                 Text(row.gender?.title ?? "").foregroundStyle(.secondary).help(row.help)
             }
@@ -172,7 +188,7 @@ struct SpeechSettingsView: View {
         if takesCustomVoices {
             let typed = selection.voices.contains(selection.voice) ? nil : selection.voice
             rows.append(VoiceRow(id: .custom, name: "Custom", variant: typed?.id ?? "", gender: nil, voice: typed,
-                                 usability: usability, detail: "A voice ID from your account, such as a cloned voice."))
+                                 usability: usability, detail: customVoiceHint.row))
         }
         return rows
     }
@@ -352,13 +368,16 @@ private struct CustomVoiceRow: View {
     enum Outcome { case accepted, rejected }
 
     let prompt: String
+    let hint: String
     let submit: (String) -> Outcome
     @State private var text: String
     @State private var outcome = Outcome.accepted
     @FocusState private var focused: Bool
 
-    init(current: SpeechVoice, listed: [SpeechVoice], prompt: String, submit: @escaping (String) -> Outcome) {
+    init(current: SpeechVoice, listed: [SpeechVoice], prompt: String, hint: String,
+         submit: @escaping (String) -> Outcome) {
         self.prompt = prompt
+        self.hint = hint
         self.submit = submit
         _text = State(initialValue: listed.contains(current) ? "" : current.id)
     }
@@ -378,7 +397,7 @@ private struct CustomVoiceRow: View {
                 .onChange(of: text) { outcome = .accepted }
             switch outcome {
             case .accepted:
-                Text("Any voice from your account, such as a cloned one. Press Return to use it.").settingsFooter()
+                Text("\(hint) Press Return to use it.").settingsFooter()
             case .rejected:
                 Text("Voice IDs use only letters, digits, “_” and “-”.").settingsFooter().foregroundStyle(.red)
             }

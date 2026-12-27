@@ -100,15 +100,18 @@ struct HelperFailure: Error, Equatable {
 }
 
 /// Maps an upstream HTTP status and error code to the helper's statuses. Quota and rate limits are 429 whatever the
-/// HTTP status (ElevenLabs can report an exhausted quota as 401); other server errors are 502, and 503 stays 503.
+/// HTTP status (ElevenLabs can report an exhausted quota as 401), and a rejected key is 401 (Gemini reports it as 400).
+/// Other server errors are 502, and 503 stays 503.
 /// 413 and 422 become 400, because the app's sentences for those two are about rewrites.
 func helperStatus(http: Int, code: String?) -> Int {
     if let code = code?.lowercased() {
-        if code.contains("quota") || code.contains("rate_limit") || code.contains("concurrency") || code.contains("too_many") {
+        if code.contains("quota") || code.contains("rate_limit") || code.contains("concurrency") || code.contains("too_many")
+            || code.contains("resource_exhausted") {
             return 429
         }
         if code.contains("plan_upgrade") { return 402 }
-        if code.contains("authentication") || code.contains("invalid_api_key") || code.contains("unauthorized") { return 401 }
+        if code.contains("authentication") || code.contains("invalid_api_key") || code.contains("unauthorized")
+            || code.contains("api_key_invalid") || code.contains("unauthenticated") { return 401 }
     }
     switch http {
     case 401, 403: return 401
@@ -247,6 +250,12 @@ func errorBody(of bytes: URLSession.AsyncBytes, limit: Int = 65_536) async -> Da
 protocol SpeechStreamDecoder {
     mutating func feed(_ data: Data) throws -> [OutEvent]
     mutating func finish() throws -> [OutEvent]
+    /// What was wrong although the response ended properly. Unlike an error from `finish()`, it comes after the last events.
+    var failure: HelperFailure? { get }
+}
+
+extension SpeechStreamDecoder {
+    var failure: HelperFailure? { nil }
 }
 
 /// Sends `request`, relays the decoded events of its streamed body, then sends status 200. A response other than 200
@@ -265,6 +274,7 @@ func relaySpeech<Decoder: SpeechStreamDecoder>(
             for event in try decoder.feed(piece) { try send(event) }
         }
         for event in try decoder.finish() { try send(event) }
+        if let failure = decoder.failure { throw failure }
     } catch let failure as HelperFailure {
         fail(failure.status, failure.message)
     }

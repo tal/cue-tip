@@ -249,7 +249,7 @@ struct SiriSentence {
     }
 
     /// How long a word takes to say, in arbitrary units: its letters, with digits and capitals spelled out.
-    private static func weight(_ word: String) -> Double {
+    static func weight(_ word: String) -> Double {
         var weight = 1.0
         let letters = word.filter(\.isLetter)
         let spelled = letters.count > 1 && letters.count <= 5 && letters.allSatisfy(\.isUppercase)

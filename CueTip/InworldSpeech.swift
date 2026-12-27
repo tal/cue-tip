@@ -25,7 +25,8 @@ final class InworldSpeech: SpeechEngine {
         return SpeechVoice(model: model, id: id, displayName: id)
     }
 
-    /// Letters, digits, `_` and `-`, up to 128 bytes: the shape of Inworld's voice IDs, cloned ones included.
+    /// Letters, digits, `_` and `-`, up to 128 bytes: the shape of Inworld's voice IDs, cloned ones included, and of
+    /// Gemini's (`GeminiSpeech` uses this too).
     nonisolated static func isValidVoiceID(_ id: String) -> Bool {
         (1...128).contains(id.utf8.count) && id.unicodeScalars.allSatisfy {
             ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "-"

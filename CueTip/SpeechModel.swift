@@ -6,6 +6,8 @@ enum SpeechModel: String, CaseIterable, Sendable {
     case inworldFlash
     case cartesia
     case elevenLabs
+    case gemini
+    case geminiFlashLite
     case kokoro
     case siri
     case apple
@@ -21,6 +23,8 @@ enum SpeechModel: String, CaseIterable, Sendable {
         case .inworldFlash: return "Inworld Flash"
         case .cartesia: return "Cartesia"
         case .elevenLabs: return "ElevenLabs"
+        case .gemini: return "Gemini"
+        case .geminiFlashLite: return "Gemini Flash-Lite"
         case .kokoro: return "Kokoro"
         case .siri: return "Siri"
         case .apple: return "System Voice"
@@ -41,7 +45,7 @@ enum SpeechModel: String, CaseIterable, Sendable {
 
     var location: Location {
         switch self {
-        case .inworld, .inworldFlash, .cartesia, .elevenLabs: return .cloud
+        case .inworld, .inworldFlash, .cartesia, .elevenLabs, .gemini, .geminiFlashLite: return .cloud
         case .kokoro, .siri, .apple: return .thisMac
         }
     }
@@ -52,6 +56,7 @@ enum SpeechModel: String, CaseIterable, Sendable {
         case .inworld, .inworldFlash: return .inworld
         case .cartesia: return .cartesia
         case .elevenLabs: return .elevenLabs
+        case .gemini, .geminiFlashLite: return .gemini
         case .kokoro, .siri, .apple: return nil
         }
     }
@@ -63,6 +68,8 @@ enum SpeechModel: String, CaseIterable, Sendable {
         case .inworldFlash: return "Faster and cheaper. Doesn’t follow delivery cues."
         case .cartesia: return "Low-latency Sonic voices."
         case .elevenLabs: return "The voices in your ElevenLabs account."
+        case .gemini: return "Google’s expressive voices."
+        case .geminiFlashLite: return "Cheaper, with fewer languages."
         case .kokoro: return "Open-source voices. English only."
         case .siri: return "The voices Siri uses. More lifelike than the System Voice."
         case .apple: return "The standard macOS voices, such as Samantha."
@@ -76,7 +83,7 @@ enum SpeechModel: String, CaseIterable, Sendable {
         case .inworld: return .steeringTags
         case .inworldFlash: return .soundTags
         case .cartesia: return .emotionPresets
-        case .elevenLabs, .kokoro, .siri, .apple: return .none
+        case .elevenLabs, .gemini, .geminiFlashLite, .kokoro, .siri, .apple: return .none
         }
     }
 
@@ -87,6 +94,8 @@ enum SpeechModel: String, CaseIterable, Sendable {
         case .inworldFlash: return InworldSpeech.flash
         case .cartesia: return CartesiaSpeech.shared
         case .elevenLabs: return ElevenLabsSpeech.shared
+        case .gemini: return GeminiSpeech.shared
+        case .geminiFlashLite: return GeminiSpeech.flashLite
         case .kokoro: return KokoroSpeech.shared
         case .siri: return SiriSpeech.shared
         case .apple: return AppleSpeech.shared
@@ -106,7 +115,8 @@ enum SpeechModel: String, CaseIterable, Sendable {
     var voiceDefaultsKey: String {
         switch self {
         case .inworld: return "voice"
-        case .inworldFlash, .cartesia, .elevenLabs, .kokoro, .siri, .apple: return "\(rawValue)Voice"
+        case .inworldFlash, .cartesia, .elevenLabs, .gemini, .geminiFlashLite, .kokoro, .siri, .apple:
+            return "\(rawValue)Voice"
         }
     }
 

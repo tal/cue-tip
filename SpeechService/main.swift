@@ -9,7 +9,8 @@ import Foundation
 // the default.
 private let defaultVoice = "Aoife"
 
-private func isValidInworldVoiceID(_ id: String) -> Bool {
+/// Also the shape of a Gemini voice ID.
+private func isValidVoiceID(_ id: String) -> Bool {
     (1...128).contains(id.utf8.count) && id.unicodeScalars.allSatisfy {
         ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "-"
     }
@@ -310,7 +311,7 @@ do {
     case "speak", "speak.inworldflash":
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
         let voice = envelope.voice ?? defaultVoice
-        guard isValidInworldVoiceID(voice) else { fail(400, "invalid voice ID") }
+        guard isValidVoiceID(voice) else { fail(400, "invalid voice ID") }
         try await speak(text, voice: voice, model: envelope.op == "speak" ? .tts2 : .flash, speed: speed,
                         apiKey: envelope.apiKey)
     case "speak.cartesia":
@@ -321,6 +322,13 @@ do {
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
         guard let voice = envelope.voice, !voice.isEmpty else { fail(400, "no voice") }
         try await speakElevenLabs(text, voice: voice, speed: speed, apiKey: envelope.apiKey)
+    case "speak.gemini", "speak.geminiflashlite":
+        guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
+        guard let voice = envelope.voice, !voice.isEmpty else { fail(400, "no voice") }
+        guard isValidVoiceID(voice) else { fail(400, "invalid voice ID") }
+        // Gemini has no numeric speed, so the app always asks for 1 and its player does the rate.
+        try await speakGemini(text, voice: voice, model: envelope.op == "speak.gemini" ? .flash : .flashLite,
+                              apiKey: envelope.apiKey)
     case "speak.siri":
         guard text.utf16.count <= speakLimit else { fail(400, "text too long") }
         guard let voice = envelope.voice, !voice.isEmpty else { fail(400, "no voice") }
