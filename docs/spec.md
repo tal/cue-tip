@@ -21,8 +21,9 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that keeps a history of text
 | Rewrite modes | Per item: **Full** (translate the format, keep all content) or **Summary**. The user switches between them. |
 | Rewrite failure, or still running at Play | Play a rules-based markdown strip of the original and mark the item |
 | Speech model | Picker above the voice picker: Inworld (default), Inworld Flash (added 2026-12-12), Cartesia, ElevenLabs, Gemini and Gemini Flash-Lite (added 2026-12-26), Kokoro (on device), Siri (macOS's own Siri voices, through a private API kept in the helper), System Voice (the standard macOS voices; `.apple` in code). The System Voice takes over, with a notice, when the selected model cannot speak. Added 2026-12-11. |
-| API keys | Inworld, Cartesia, ElevenLabs, Gemini and Anthropic keys are entered in Settings (each speech key with its model; Gemini and Gemini Flash-Lite share one key) and saved in `UserDefaults`. Environment variables and `.env` files work as fallbacks. |
+| API keys | Inworld, Cartesia, ElevenLabs, Gemini and Anthropic keys are entered in Settings (each speech key with its model; Gemini and Gemini Flash-Lite share one key) and saved in `~/.config/cue-tip/secrets.toml` (mode `600`; in `UserDefaults` until 2026-12-31). Environment variables and `.env` files work as fallbacks. |
 | Persistence | Saved forever to `~/Library/Application Support/<bundle id>/history.json` until the user removes items (added 2026-12-16). |
+| Settings | In `~/.config/cue-tip/config.toml`, which the app reads at launch and on `cue-tip config read`, and writes after every change. `UserDefaults` is the app's working copy, and the only home of per-Mac state such as window positions and caches (added 2026-12-31). |
 | Auto-play | None by default. Everything waits in the queue. An opt-in **Auto-Advance** setting (off by default) opens the next waiting response when one finishes naturally. A new arrival never auto-opens when idle. |
 | Enqueue signal | A short, subtle sound. No notification and no badge. |
 | Other sources | Global hotkey to read the selection, clipboard, and a paste box in the window |
@@ -72,11 +73,12 @@ cue-tip is a menu bar macOS app (macOS 14+, AppKit) that keeps a history of text
 - The app removes a stale socket on launch and unlinks it on quit.
 - Each connection carries one message. The app validates `version` and rejects payloads over 1 MB. A missing `hook` means `stop` (older plugins); an unknown one is rejected.
 - The app replies with `{"status":"queued"}` or `{"status":"rejected","reason":…}`. The hook ignores the reply.
+- A message with a `command` comes from the `cue-tip` command (added 2026-12-31): notifications, reading text, playback, status, windows and config. The reply's `status` is `done`, with a `message`, `state` or `items`, or `rejected`. README → Command line lists the commands.
 
 ### 3. History
 
 ```swift
-enum ItemSource { case claudeCode, codex, selection, clipboard, paste }
+enum ItemSource { case claudeCode, codex, selection, clipboard, paste, script }
 enum RewriteMode { case full, summary }
 enum RewriteState { case pending, ready, failed }
 enum PlayState { case unplayed, playing, paused, played }
@@ -86,6 +88,7 @@ struct QueueItem {
   let id: UUID
   let source: ItemSource
   let sessionID: String?      // Claude items only
+  var title: String?          // script items only
   let projectName: String?    // last path component of project_dir
   let createdAt: Date
   let original: String

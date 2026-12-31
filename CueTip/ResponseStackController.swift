@@ -129,10 +129,12 @@ final class ResponseStackController {
     /// Items cleared with the × button. They stay in the store; a card comes back only after the item is played
     /// again (e.g. opened from the queue window and paused partway).
     private var dismissed: Set<UUID> = []
-    /// Set by "Clear All and Pause": responses that arrive before this get no card, even after it passes.
+    /// Set by "Clear All and Pause" and `cue-tip cards pause`: responses that arrive before this get no card, even after it passes.
     private(set) var pausedUntil: Date?
     private var pauseTimer: Timer?
     private var syncScheduled = false
+    /// Called with the items whose cards were cleared, by hand or by a script.
+    var onClear: ((Set<UUID>) -> Void)?
 
     private var storeToken: ObservationToken?
     private var playbackToken: ObservationToken?
@@ -330,24 +332,41 @@ final class ResponseStackController {
         switch dismissal {
         case .thisOne:
             dismissed.insert(id)
+            onClear?([id])
         case .all:
-            dismissed.formUnion(store.items.map(\.id))
+            dismissAll()
         case .allAndPause:
-            dismissed.formUnion(store.items.map(\.id))
+            dismissAll()
             pause(for: Self.pauseDuration)
         }
         if hoveredID == id { hoveredID = nil }
         sync()
     }
 
-    private func pause(for duration: TimeInterval) {
+    /// `cue-tip dismiss`.
+    func clear(_ id: UUID) { dismiss(.thisOne, from: id) }
+
+    private func dismissAll() {
+        let ids = Set(store.items.map(\.id))
+        dismissed.formUnion(ids)
+        onClear?(ids)
+    }
+
+    func clearAll() {
+        dismissAll()
+        hoveredID = nil
+        sync()
+    }
+
+    /// Responses that arrive before the pause ends get no card. Cards already showing stay.
+    func pause(for duration: TimeInterval) {
         pauseTimer?.invalidate()
         let until = Date().addingTimeInterval(duration)
         pausedUntil = until
         pauseTimer = Self.oneShot(at: until) { [weak self] in self?.resumeCards() }
     }
 
-    /// Ends a "Clear All and Pause" early (menu bar) or on time. Responses that arrived meanwhile stay cleared.
+    /// Ends a pause early (menu bar or `cue-tip cards resume`) or on time. Responses that arrived meanwhile stay cleared.
     func resumeCards() {
         pauseTimer?.invalidate()
         pauseTimer = nil
@@ -357,7 +376,11 @@ final class ResponseStackController {
     // MARK: Sync with the store
 
     private func recordTurn(for item: QueueItem) {
-        let project = palette.project(forDirectory: item.projectDir)
+        let project: ProjectIdentity
+        switch (item.source, item.projectDir) {
+        case (.script, nil): project = palette.project(forScriptTitled: item.title)
+        default: project = palette.project(forDirectory: item.projectDir)
+        }
         let index = nextTurnIndex[project.key, default: 0]
         turns[item.id] = Turn(project: project, index: index)
         nextTurnIndex[project.key] = index + 1
@@ -744,7 +767,13 @@ final class ResponseStackController {
 
     private func content(for item: QueueItem, turn: Turn) -> ResponseCardContent {
         let project = turn.project
-        let threadLabel = palette.threadLabel(forSession: item.sessionID, in: project)
+        let threadLabel: String
+        switch (item.source, item.projectDir) {
+        // Without a project the title is already in its place.
+        case (.script, nil): threadLabel = item.title == nil ? "—" : "script"
+        case (.script, _?): threadLabel = item.title ?? "script"
+        default: threadLabel = palette.threadLabel(forSession: item.sessionID, in: project)
+        }
         let text = texts(for: item)
         let rate = Double(playback.rate)
         let when: String
@@ -779,6 +808,7 @@ final class ResponseStackController {
         case .selection: return "selection"
         case .clipboard: return "clipboard text"
         case .paste: return "pasted text"
+        case .script: return "script message"
         }
     }
 

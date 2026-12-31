@@ -314,6 +314,14 @@ struct DropColors: Equatable, Sendable {
         notify()
     }
 
+    /// Takes up settings that were saved without going through this store.
+    func reload() {
+        let saved = GlassSettings.load(from: defaults)
+        guard saved != settings else { return }
+        settings = saved
+        notify()
+    }
+
     func resetToDefaults() {
         settings = .defaults
         settings.save(to: defaults)

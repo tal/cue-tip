@@ -22,9 +22,18 @@ enum APIKey: String, CaseIterable {
 
     var label: String { "\(provider) API key" }
 
-    private var defaultsKey: String { "apiKeys.\(rawValue)" }
+    /// The name in secrets.toml, under `[api_keys]`.
+    var configName: String {
+        switch self {
+        case .inworld: return "inworld"
+        case .cartesia: return "cartesia"
+        case .elevenLabs: return "eleven_labs"
+        case .gemini: return "gemini"
+        case .anthropic: return "anthropic"
+        }
+    }
 
-    var savedValue: String? { UserDefaults.standard.string(forKey: defaultsKey) }
+    var savedValue: String? { APIKeyStore.value(of: self) }
 
     /// Reads the `.env` files if no key is saved.
     var source: Source {
@@ -32,13 +41,10 @@ enum APIKey: String, CaseIterable {
         return Credentials.external(named: rawValue, files: SpeechHelper.configFiles) == nil ? .missing : .external
     }
 
-    func save(_ value: String) {
+    /// Saves the key to secrets.toml. An empty one removes it.
+    func save(_ value: String) throws {
         let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if key.isEmpty {
-            UserDefaults.standard.removeObject(forKey: defaultsKey)
-        } else {
-            UserDefaults.standard.set(key, forKey: defaultsKey)
-        }
+        try APIKeyStore.save(key.isEmpty ? nil : key, for: self)
     }
 }
 
@@ -47,6 +53,8 @@ enum APIKey: String, CaseIterable {
 final class APIKeySettings: ObservableObject {
     @Published private(set) var sources: [APIKey: APIKey.Source] = [:]
     @Published var drafts: [APIKey: String] = [:]
+    /// Why a key could not be saved.
+    @Published private(set) var failures: [APIKey: String] = [:]
 
     init() { reload() }
 
@@ -56,8 +64,12 @@ final class APIKeySettings: ObservableObject {
     }
 
     func save(_ key: APIKey) {
-        key.save(drafts[key] ?? "")
-        read(key)
+        do {
+            try key.save(drafts[key] ?? "")
+            read(key)
+        } catch {
+            failures[key] = error.localizedDescription
+        }
     }
 
     func source(of key: APIKey) -> APIKey.Source { sources[key] ?? .missing }
@@ -65,6 +77,7 @@ final class APIKeySettings: ObservableObject {
     private func read(_ key: APIKey) {
         sources[key] = key.source
         drafts[key] = key.savedValue ?? ""
+        failures[key] = nil
     }
 }
 
@@ -89,7 +102,11 @@ struct APIKeyRow: View {
             }
         } label: {
             Text("\(key.provider) API Key")
-            Text(detail)
+            if let failure = keys.failures[key] {
+                Text(verbatim: failure).foregroundStyle(.orange)
+            } else {
+                Text(detail)
+            }
         }
     }
 

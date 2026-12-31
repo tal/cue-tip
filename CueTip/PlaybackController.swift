@@ -73,9 +73,9 @@ final class PlaybackController {
     static let finishedNaturallyNotification = Notification.Name("PlaybackController.finishedNaturally")
     static let itemIDKey = "itemID"
 
-    static let minRate: Float = 0.75
-    static let maxRate: Float = 3.0
-    static let rateStep: Float = 0.25
+    nonisolated static let minRate: Float = 0.75
+    nonisolated static let maxRate: Float = 3.0
+    nonisolated static let rateStep: Float = 0.25
     static let rateDefaultsKey = "playbackRate"
     static let chunkLimit = 3_500
     /// Decoded audio takes about 6 MB a minute, so later chunks are requested only when this much is left to play.
@@ -166,6 +166,23 @@ final class PlaybackController {
         }
     }
 
+    /// Takes up the speed, auto-advance, model and voice after config.toml was read into `UserDefaults`.
+    func reloadSettings() {
+        rate = Self.savedRate()
+        autoAdvance = .saved()
+        let saved = SpeechModel.saved().savedVoice
+        guard saved != storedVoice else { return }
+        storedVoice = saved
+        voicePreview.stop()
+        if currentItemID == nil { fallback = nil }
+        emit(.voiceChanged(saved))
+    }
+
+    private static func savedRate() -> Float {
+        let saved = UserDefaults.standard.object(forKey: rateDefaultsKey) as? Double
+        return normalize(rate: saved.map { Float($0) } ?? 1.0)
+    }
+
     /// A model's voice list changed: the saved voice may have appeared, changed its name or gone.
     private func voicesChanged() {
         storedVoice = storedVoice.model.savedVoice
@@ -196,8 +213,7 @@ final class PlaybackController {
 
     init(store: QueueStore) {
         self.store = store
-        let saved = UserDefaults.standard.object(forKey: Self.rateDefaultsKey) as? Double
-        storedRate = Self.normalize(rate: saved.map { Float($0) } ?? 1.0)
+        storedRate = Self.savedRate()
         storeToken = store.addObserver { [weak self] change in
             self?.storeChanged(change)
         }
@@ -664,7 +680,7 @@ final class PlaybackController {
         for handler in Array(observers.values) { handler(event) }
     }
 
-    private static func normalize(rate: Float) -> Float {
+    nonisolated static func normalize(rate: Float) -> Float {
         let snapped = (rate / rateStep).rounded() * rateStep
         return min(maxRate, max(minRate, snapped))
     }

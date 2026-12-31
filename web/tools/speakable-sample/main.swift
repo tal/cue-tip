@@ -8,7 +8,8 @@ struct Line: Decodable { let text: String?; let status: Int?; let message: Strin
 struct Sample: Encodable { let raw, speakable: String }
 
 let raw = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
-let key = UserDefaults(suiteName: "by.tal.cue-tip")?.string(forKey: "apiKeys.ANTHROPIC_API_KEY")
+var key: String?
+if case .document(let secrets) = try ConfigFile.secrets.read(), case .string(let saved) = secrets[["api_keys", "anthropic"]] { key = saved }
 
 let helper = Process()
 helper.executableURL = URL(fileURLWithPath: "/Applications/cue-tip.app/Contents/Helpers/CueTipSpeechService")

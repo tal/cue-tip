@@ -48,6 +48,10 @@ jobs:
           "$RUNNER_TEMP/cue-tip-quit-tests"
           swiftc -O SpeechService/{GeminiSpeak,GeminiTiming,SiriTiming,HelperProtocol,Credentials,OutputControl}.swift CueTip/WordAligner.swift Tests/GeminiSpeechTests.swift -o "$RUNNER_TEMP/cue-tip-gemini-tests"
           "$RUNNER_TEMP/cue-tip-gemini-tests"
+          swiftc CueTip/Command/{CommandRequest,CommandArguments,CommandOutput,MainThreadCall}.swift CueTip/{QueueModel,MarkdownStrip,SpeechMarkup}.swift Tests/CommandTests.swift -o "$RUNNER_TEMP/cue-tip-command-tests"
+          "$RUNNER_TEMP/cue-tip-command-tests"
+          swiftc CueTip/Config/{TOMLDocument,ConfigFile,ConfigSetting,HotkeyText}.swift CueTip/HotkeyManager.swift Tests/ConfigTests.swift -o "$RUNNER_TEMP/cue-tip-config-tests"
+          "$RUNNER_TEMP/cue-tip-config-tests"
 
       - name: Build (unsigned, universal, Release)
         run: |

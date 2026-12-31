@@ -7,20 +7,25 @@ final class SettingsViewController: NSTabViewController {
     private static let paneDefaultsKey = "settings.selectedPane"
     private let keys = APIKeySettings()
     private let hotkeys: HotkeyManager
+    private var keysObserver: NSObjectProtocol?
 
     init(playback: PlaybackController, hotkeys: HotkeyManager, glass: GlassSettingsStore, updates: UpdateController?,
-         showGlassTuning: @escaping () -> Void) {
+         config: ConfigStore, showGlassTuning: @escaping () -> Void) {
         self.hotkeys = hotkeys
         super.init(nibName: nil, bundle: nil)
         tabStyle = .segmentedControlOnTop
         canPropagateSelectedChildViewControllerTitle = false
         addPane(NSHostingController(rootView: SpeechSettingsView(playback: playback, keys: keys)), title: "Speech", icon: "waveform")
-        addPane(NSHostingController(rootView: PlaybackSettingsView(playback: playback, keys: keys, glass: glass, showGlassTuning: showGlassTuning)),
-                title: "Playback", icon: "play.circle")
-        addPane(NSHostingController(rootView: NotificationSettingsView(glass: glass)), title: "Notifications", icon: "drop")
+        addPane(NSHostingController(rootView: ConfigReloading(config: config) { [keys] in
+            PlaybackSettingsView(playback: playback, keys: keys, glass: glass, config: config, showGlassTuning: showGlassTuning)
+        }), title: "Playback", icon: "play.circle")
+        addPane(NSHostingController(rootView: ConfigReloading(config: config) { NotificationSettingsView(glass: glass) }), title: "Notifications", icon: "drop")
         addPane(NSHostingController(rootView: KeyBindingsSettingsView(hotkeys: hotkeys)), title: "Key Bindings", icon: "keyboard")
         if let updates {
             addPane(NSHostingController(rootView: UpdateSettingsView(updates: updates)), title: "Updates", icon: "arrow.down.circle")
+        }
+        keysObserver = NotificationCenter.default.addObserver(forName: .configRead, object: nil, queue: .main) { [weak keys] _ in
+            MainActor.assumeIsolated { keys?.reload() }
         }
         let lastPane = UserDefaults.standard.integer(forKey: Self.paneDefaultsKey)
         if tabViewItems.indices.contains(lastPane) { selectedTabViewItemIndex = lastPane }
@@ -150,6 +155,7 @@ private struct PlaybackSettingsView: View {
     let playback: PlaybackController
     @ObservedObject var keys: APIKeySettings
     let glass: GlassSettingsStore
+    let config: ConfigStore
     let showGlassTuning: () -> Void
 
     @AppStorage(PlaybackController.rateDefaultsKey) private var rate = 1.0
@@ -169,7 +175,7 @@ private struct PlaybackSettingsView: View {
                     ForEach(Array(stride(from: PlaybackController.minRate,
                                          through: PlaybackController.maxRate,
                                          by: PlaybackController.rateStep)), id: \.self) { rate in
-                        Text(String(format: "%g×", rate)).tag(Double(rate))
+                        Text(CommandOutput.speed(Double(rate))).tag(Double(rate))
                     }
                 }
                 Toggle(isOn: Binding(get: { autoAdvance == .on }, set: { playback.autoAdvance = $0 ? .on : .off })) {
@@ -232,6 +238,7 @@ private struct PlaybackSettingsView: View {
                     Text("Adjust the rain, glass and response cards.")
                 }
             }
+            ConfigFileSection(config: config)
         }
         .formStyle(.grouped)
     }

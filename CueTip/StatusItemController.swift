@@ -126,7 +126,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func openSettings() { coordinator.openSettings() }
     @objc private func playPause() { coordinator.playPauseFromHotkey() }
     @objc private func skip() { coordinator.playback.skip() }
-    @objc private func stop() { coordinator.playback.stop() }
+    @objc private func stop() { coordinator.stop() }
     @objc private func readClipboard() { coordinator.readClipboard() }
     @objc private func readSelection() { coordinator.readSelection() }
     @objc private func toggleBar() { coordinator.bar.toggle() }

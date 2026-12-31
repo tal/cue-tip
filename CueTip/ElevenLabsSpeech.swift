@@ -21,17 +21,17 @@ final class ElevenLabsSpeech: SpeechEngine {
     let speedRange: ClosedRange<Float>? = 0.7...1.2
     var defaultVoice: SpeechVoice { voices[0] }
 
-    /// The saved key the last list request used, so a change to anything else in `UserDefaults` does not start another.
+    /// The saved key the last list request used, so a change to another key does not start another.
     /// With no saved key the helper looks in its environment and `.env` files.
     private enum ListRequest: Equatable { case none, sent(savedKey: String?), failed(savedKey: String?) }
     private var listRequest = ListRequest.none
     private var listTask: Task<Void, Never>?
-    private var defaultsObserver: NSObjectProtocol?
+    private var keysObserver: NSObjectProtocol?
 
     private init() {
         voices = Self.cachedVoices() ?? [Self.fallbackVoice]
-        defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        keysObserver = NotificationCenter.default.addObserver(
+            forName: .apiKeysChanged, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshVoicesIfKeyChanged() }
         }

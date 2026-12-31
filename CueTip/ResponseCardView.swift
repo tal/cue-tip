@@ -7,7 +7,7 @@ enum CardGlyphState: Equatable { case fresh, pausedPartway }
 enum CardKind: String, CaseIterable, Hashable, Sendable {
     // The raw values name the saved raindrop colours (`glass.dropColor.*`), so they keep their original spelling.
     case agentResponse = "claudeResponse", agentPermission = "claudePermission", agentQuestion = "claudeQuestion"
-    case selection, clipboard, paste
+    case selection, clipboard, paste, script
 
     /// Settings label.
     var title: String {
@@ -18,6 +18,7 @@ enum CardKind: String, CaseIterable, Hashable, Sendable {
         case .selection: return "Selection"
         case .clipboard: return "Clipboard"
         case .paste: return "Paste"
+        case .script: return "Script"
         }
     }
 
@@ -30,6 +31,7 @@ enum CardKind: String, CaseIterable, Hashable, Sendable {
         case .selection: return "Read Selection hotkey"
         case .clipboard: return "Read Clipboard hotkey"
         case .paste: return "Pasted into the queue"
+        case .script: return "Sent with the cue-tip command"
         }
     }
 
@@ -42,6 +44,7 @@ enum CardKind: String, CaseIterable, Hashable, Sendable {
         case .selection: return .preset(.blue)
         case .clipboard: return .preset(.mint)
         case .paste: return .preset(.violet)
+        case .script: return .custom(0xd4f08a)
         }
     }
 
@@ -56,6 +59,7 @@ enum CardKind: String, CaseIterable, Hashable, Sendable {
         case .selection: self = .selection
         case .clipboard: self = .clipboard
         case .paste: self = .paste
+        case .script: self = .script
         }
     }
 }

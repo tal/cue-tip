@@ -59,6 +59,12 @@ final class ProjectPalette {
         return ProjectIdentity(key: key, name: rec.name, abbreviation: rec.abbreviation, color: Self.projectColor(for: name))
     }
 
+    /// For a script's text that belongs to no project: its title stands in for one. Nothing is saved.
+    func project(forScriptTitled title: String?) -> ProjectIdentity {
+        ProjectIdentity(key: "script:\(title ?? "")", name: title ?? "Script", abbreviation: Self.abbreviation(for: title ?? "Script"),
+                        color: title.map(Self.projectColor) ?? Self.color(hex: Self.greyHex))
+    }
+
     func threadLabel(forSession session: String?, in project: ProjectIdentity) -> String {
         guard let session, !session.isEmpty else { return "—" }
         guard var rec = stored.projects[project.key] else {

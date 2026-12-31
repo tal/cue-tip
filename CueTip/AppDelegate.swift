@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     static func main() {
+        if let status = CommandTool.run(Array(CommandLine.arguments.dropFirst())) { exit(status) }
         // Writes to a helper that already exited must fail with EPIPE instead of killing the app.
         signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared

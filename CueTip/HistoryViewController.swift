@@ -91,10 +91,11 @@ private final class ViewHost: NSViewController {
 }
 
 /// Whether pasted text goes through the speakable rewrite. Remembered between launches.
-private enum PasteRewrite {
+enum PasteRewrite {
     static let defaultsKey = "history.pasteRewrite"
+    static let defaultValue = RewriteChoice.rewrite
     static var saved: RewriteChoice {
-        UserDefaults.standard.string(forKey: defaultsKey).flatMap(RewriteChoice.init(rawValue:)) ?? .rewrite
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(RewriteChoice.init(rawValue:)) ?? defaultValue
     }
     static func save(_ choice: RewriteChoice) { UserDefaults.standard.set(choice.rawValue, forKey: defaultsKey) }
 }
@@ -112,6 +113,7 @@ final class HistoryViewController: NSSplitViewController, NSTableViewDataSource,
     private var page: HistoryPage = .history
     private var selectionHandling: SelectionHandling = .active
     private var storeToken: ObservationToken?
+    private var configObserver: NSObjectProtocol?
 
     // Sidebar
     private let navigation = NSTableView()
@@ -254,7 +256,10 @@ final class HistoryViewController: NSSplitViewController, NSTableViewDataSource,
         pasteLabel.textColor = .secondaryLabelColor
         rewriteCheckbox.target = self
         rewriteCheckbox.action = #selector(rewriteCheckboxChanged)
-        rewriteCheckbox.state = PasteRewrite.saved == .rewrite ? .on : .off
+        showSavedPasteRewrite()
+        configObserver = NotificationCenter.default.addObserver(forName: .configRead, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showSavedPasteRewrite() }
+        }
         rewriteCheckbox.toolTip = "Rewrite the text into speakable prose with Claude Haiku before it is read. Off reads it with formatting removed."
         let addButton = NSButton(title: "Add", target: self, action: #selector(addPasted))
         addButton.bezelStyle = .rounded
@@ -454,7 +459,7 @@ final class HistoryViewController: NSSplitViewController, NSTableViewDataSource,
         }
         glyph.widthAnchor.constraint(equalToConstant: 12).isActive = true
 
-        let source = NSTextField(labelWithString: sourceTitle(item))
+        let source = NSTextField(labelWithString: item.displayName)
         source.font = .systemFont(ofSize: 13, weight: .semibold)
         source.textColor = read ? .secondaryLabelColor : .labelColor
         source.lineBreakMode = .byTruncatingTail
@@ -500,18 +505,8 @@ final class HistoryViewController: NSSplitViewController, NSTableViewDataSource,
             preview.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -18),
             preview.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 18)
         ])
-        cell.setAccessibilityLabel("\(sourceTitle(item)), \(shortTime(item.createdAt)), \(read ? "read" : "unread"). \(item.preview)")
+        cell.setAccessibilityLabel("\(item.displayName), \(shortTime(item.createdAt)), \(read ? "read" : "unread"). \(item.preview)")
         return cell
-    }
-
-    private func sourceTitle(_ item: QueueItem) -> String {
-        switch item.source {
-        case .claudeCode: return item.projectName ?? "Claude Code"
-        case .codex: return item.projectName ?? "Codex"
-        case .selection: return "Selection"
-        case .clipboard: return "Clipboard"
-        case .paste: return "Pasted text"
-        }
     }
 
     private func shortTime(_ date: Date) -> String {
@@ -668,6 +663,10 @@ final class HistoryViewController: NSSplitViewController, NSTableViewDataSource,
     }
 
     // MARK: Paste
+
+    private func showSavedPasteRewrite() {
+        rewriteCheckbox.state = PasteRewrite.saved == .rewrite ? .on : .off
+    }
 
     @objc private func rewriteCheckboxChanged() {
         PasteRewrite.save(rewriteCheckbox.state == .on ? .rewrite : .skip)

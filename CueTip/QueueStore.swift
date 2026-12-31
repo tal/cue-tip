@@ -211,6 +211,7 @@ final class QueueStore {
     @discardableResult
     func enqueue(source: ItemSource,
                  hook: AgentHook? = nil,
+                 title: String? = nil,
                  text: String,
                  sessionID: String? = nil,
                  projectDir: String? = nil,
@@ -228,6 +229,7 @@ final class QueueStore {
             source: source,
             hook: source.origin == .agent ? (hook ?? .stop) : nil,
             sessionID: sessionID,
+            title: title,
             projectName: projectName,
             projectDir: (projectDir?.isEmpty ?? true) ? nil : projectDir,
             createdAt: createdAt,

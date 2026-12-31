@@ -245,6 +245,9 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
 
     // MARK: Visibility
 
+    /// Called when the user hides the pane.
+    var onDismiss: (() -> Void)?
+
     func show(reason: FloatingBarReason) {
         switch visibility {
         case .hidden:
@@ -268,9 +271,10 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// The user hid the pane (the toggle or its close button): reading stops too, but the item keeps its place as
+    /// The user hid the pane (the toggle, its close button or `cue-tip pane hide`): reading stops too, but the item keeps its place as
     /// `.paused` so it resumes from the same word. The failure auto-hide calls `hide()`.
-    private func dismiss() {
+    func dismiss() {
+        onDismiss?()
         playback.stop(.keepAsPaused)
         hide()
     }
@@ -500,7 +504,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private func refreshHeader() {
         var name = "cue-tip"
         if let id = playback.currentItemID, let item = store.item(id) {
-            name = item.projectName ?? Self.label(for: item.source)
+            name = item.displayName
         }
         nameLabel.stringValue = name
         fallbackTag.isHidden = playback.spokenText?.origin != .fallbackStrip
@@ -598,19 +602,9 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
 
     private func refreshRate() {
         let rate = playback.rate
-        rateLabel.stringValue = String(format: "%g×", rate)
+        rateLabel.stringValue = CommandOutput.speed(Double(rate))
         slowerButton.isEnabled = rate > PlaybackController.minRate
         fasterButton.isEnabled = rate < PlaybackController.maxRate
-    }
-
-    private static func label(for source: ItemSource) -> String {
-        switch source {
-        case .claudeCode: return "Claude Code"
-        case .codex: return "Codex"
-        case .selection: return "Selection"
-        case .clipboard: return "Clipboard"
-        case .paste: return "Pasted text"
-        }
     }
 
     private static func symbol(_ name: String, _ description: String) -> NSImage? {

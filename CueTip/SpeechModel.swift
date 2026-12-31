@@ -135,6 +135,13 @@ enum SpeechModel: String, CaseIterable, Sendable {
         guard origin == .typed else { return engine.defaultVoice }
         return engine.customVoice(id: id) ?? engine.defaultVoice
     }
+
+    @MainActor
+    func saveVoice(id: String, in defaults: UserDefaults) {
+        let origin: VoiceOrigin = engine.voices.contains { $0.id == id } ? .listed : .typed
+        defaults.set(id, forKey: voiceDefaultsKey)
+        defaults.set(origin.rawValue, forKey: voiceOriginDefaultsKey)
+    }
 }
 
 /// A voice of one model. `id` is whatever the model's API calls the voice.
@@ -181,11 +188,7 @@ struct SpeechVoice: Hashable, Sendable {
         return voices.contains(self) ? voices : voices + [self]
     }
 
-    @MainActor func save() {
-        let origin: VoiceOrigin = model.engine.voices.contains(self) ? .listed : .typed
-        UserDefaults.standard.set(id, forKey: model.voiceDefaultsKey)
-        UserDefaults.standard.set(origin.rawValue, forKey: model.voiceOriginDefaultsKey)
-    }
+    @MainActor func save() { model.saveVoice(id: id, in: .standard) }
 }
 
 /// Whether a saved voice was picked from the engine's list or typed in Settings (`SpeechEngine.customVoice(id:)`).

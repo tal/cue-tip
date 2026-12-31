@@ -6,6 +6,11 @@ enum UpdateCheckSchedule: String, CaseIterable {
     case automatic, manual
 
     static let defaultsKey = "updates.checkSchedule"
+    static let defaultValue = UpdateCheckSchedule.automatic
+
+    static var saved: UpdateCheckSchedule {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(UpdateCheckSchedule.init(rawValue:)) ?? defaultValue
+    }
 
     var displayName: String {
         switch self {
@@ -99,8 +104,7 @@ final class UpdateController: ObservableObject {
         currentVersion = current
         comparisonVersion = Self.pretendVersion() ?? current
         checker = UpdateChecker(version: current)
-        schedule = UserDefaults.standard.string(forKey: UpdateCheckSchedule.defaultsKey)
-            .flatMap(UpdateCheckSchedule.init(rawValue:)) ?? .automatic
+        schedule = .saved
         lastCheckDate = defaults.object(forKey: Keys.lastCheckDate) as? Date
     }
 

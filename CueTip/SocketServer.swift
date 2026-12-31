@@ -22,12 +22,16 @@ struct InboundMessage: Decodable, Sendable {
     }
 }
 
-enum SocketReply: Sendable, Equatable { case queued, rejected(reason: String) }
+/// What every request from the `cue-tip` command has, and no hook message does.
+private struct CommandEnvelope: Decodable {
+    let version: Int
+    let command: String
+}
 
 @MainActor
 protocol SocketServerDelegate: AnyObject {
     /// Called on main only for messages that passed size/version/source/text validation.
-    func socketServer(_ server: SocketServer, didReceive message: InboundMessage) -> SocketReply
+    func socketServer(_ server: SocketServer, didReceive message: InboundMessage) -> CommandReply
 }
 
 enum SocketServerStartResult: Equatable { case listening(URL), alreadyOwned(URL) }
@@ -65,7 +69,14 @@ final class SocketServer {
         return URL(fileURLWithPath: "/tmp/cuetip-\(getuid())/cuetip.sock")
     }
 
+    enum Ownership { case free, taken }
+
+    /// Whether a running copy of cue-tip is listening.
+    static func ownership() -> Ownership { SocketListener.canConnect(path: defaultSocketURL().path) ? .taken : .free }
+
     weak var delegate: SocketServerDelegate?
+    /// Called on main for requests from the `cue-tip` command.
+    var onCommand: ((CommandRequest) -> CommandReply)?
     let socketURL: URL
 
     private var listener: SocketListener?
@@ -99,7 +110,8 @@ final class SocketServer {
 
         let created = try SocketListener.makeListening(path: path)
         let box = DelegateBox(server: self)
-        created.onMessage = { message in box.deliver(message) }
+        created.onMessage = { message in box.onMain { $0.deliver(message) } }
+        created.onCommand = { request in box.onMain { $0.onCommand?(request) ?? .rejected(reason: "busy") } }
         created.resume()
         listener = created
         return .listening(socketURL)
@@ -111,7 +123,7 @@ final class SocketServer {
         current.shutdown()
     }
 
-    fileprivate func deliver(_ message: InboundMessage) -> SocketReply {
+    fileprivate func deliver(_ message: InboundMessage) -> CommandReply {
         guard let delegate else { return .rejected(reason: "busy") }
         return delegate.socketServer(self, didReceive: message)
     }
@@ -122,35 +134,15 @@ private final class DelegateBox: @unchecked Sendable {
     private weak var server: SocketServer?
     init(server: SocketServer) { self.server = server }
 
-    func deliver(_ message: InboundMessage) -> SocketReply {
-        final class Slot: @unchecked Sendable {
-            let lock = NSLock()
-            var reply: SocketReply?
-            var abandoned = false
+    func onMain(_ work: @escaping @MainActor @Sendable (SocketServer) -> CommandReply) -> CommandReply {
+        let outcome = MainThreadCall.run(startLimit: 2, finishLimit: 8) { [weak server] in
+            server.map(work) ?? .rejected(reason: "busy")
         }
-        let slot = Slot()
-        let done = DispatchSemaphore(value: 0)
-        DispatchQueue.main.async { [weak server] in
-            slot.lock.lock()
-            let skip = slot.abandoned
-            slot.lock.unlock()
-            // If the waiter gave up, do not enqueue: the client was told "busy".
-            guard !skip, let server else { done.signal(); return }
-            let reply = MainActor.assumeIsolated { server.deliver(message) }
-            slot.lock.lock()
-            slot.reply = reply
-            slot.lock.unlock()
-            done.signal()
+        switch outcome {
+        case .answered(let reply): return reply
+        case .notStarted: return .rejected(reason: "busy")
+        case .unfinished: return .rejected(reason: "cue-tip is taking long, but is still working on it")
         }
-        if done.wait(timeout: .now() + 2) == .timedOut {
-            slot.lock.lock()
-            let got = slot.reply
-            if got == nil { slot.abandoned = true }
-            slot.lock.unlock()
-            return got ?? .rejected(reason: "busy")
-        }
-        slot.lock.lock(); defer { slot.lock.unlock() }
-        return slot.reply ?? .rejected(reason: "busy")
     }
 }
 
@@ -166,7 +158,8 @@ private final class SocketListener: @unchecked Sendable {
     private var activeConnections = 0
     private static let maxConnections = 32
 
-    var onMessage: (@Sendable (InboundMessage) -> SocketReply)?
+    var onMessage: (@Sendable (InboundMessage) -> CommandReply)?
+    var onCommand: (@Sendable (CommandRequest) -> CommandReply)?
 
     private init(path: String, fd: Int32) {
         self.path = path
@@ -175,7 +168,7 @@ private final class SocketListener: @unchecked Sendable {
 
     // MARK: Setup
 
-    static func makeAddress(_ path: String) -> (sockaddr_un, socklen_t)? {
+    private static func makeAddress(_ path: String) -> (sockaddr_un, socklen_t)? {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -192,20 +185,29 @@ private final class SocketListener: @unchecked Sendable {
     }
 
     static func canConnect(path: String) -> Bool {
-        guard let made = makeAddress(path) else { return false }
-        var addr = made.0
-        let len = made.1
-        let s = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard s >= 0 else { return false }
-        defer { close(s) }
+        guard let fd = connected(to: path, timeout: 1) else { return false }
+        close(fd)
+        return true
+    }
+
+    /// An open connection, which the caller closes, or nil when nothing is listening. `timeout` is in seconds.
+    static func connected(to path: String, timeout: Int) -> Int32? {
+        guard var (address, length) = makeAddress(path) else { return nil }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
         var one: Int32 = 1
-        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        var tv = timeval(tv_sec: 1, tv_usec: 0)
-        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        let rc = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, len) }
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        var limit = timeval(tv_sec: timeout, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, length) }
         }
-        return rc == 0
+        guard result == 0 else {
+            close(fd)
+            return nil
+        }
+        return fd
     }
 
     static func makeListening(path: String) throws -> SocketListener {
@@ -292,7 +294,7 @@ private final class SocketListener: @unchecked Sendable {
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
-        let reply: SocketReply
+        let reply: CommandReply
         switch readLine(client) {
         case .tooLarge:
             reply = .rejected(reason: "payload too large")
@@ -325,7 +327,15 @@ private final class SocketListener: @unchecked Sendable {
         return data.count > cap ? .tooLarge : .line(data)
     }
 
-    private func process(_ data: Data) -> SocketReply {
+    private func process(_ data: Data) -> CommandReply {
+        if let envelope = try? JSONDecoder().decode(CommandEnvelope.self, from: data) {
+            guard envelope.version == 1 else { return .rejected(reason: "unsupported version") }
+            guard CommandName(rawValue: envelope.command) != nil else { return .rejected(reason: "unsupported command") }
+            guard let request = try? CommandCoding.decoder.decode(CommandRequest.self, from: data) else {
+                return .rejected(reason: "invalid \(envelope.command) request")
+            }
+            return onCommand?(request) ?? .rejected(reason: "busy")
+        }
         guard let message = try? JSONDecoder().decode(InboundMessage.self, from: data) else {
             return .rejected(reason: "invalid json")
         }
@@ -341,13 +351,8 @@ private final class SocketListener: @unchecked Sendable {
         return onMessage(message)
     }
 
-    private func write(_ reply: SocketReply, to client: Int32) {
-        let object: [String: String]
-        switch reply {
-        case .queued: object = ["status": "queued"]
-        case .rejected(let reason): object = ["status": "rejected", "reason": reason]
-        }
-        guard var out = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
+    private func write(_ reply: CommandReply, to client: Int32) {
+        guard var out = try? CommandCoding.encoder.encode(reply) else { return }
         out.append(0x0A)
         out.withUnsafeBytes { raw in
             var sent = 0
@@ -363,8 +368,31 @@ private final class SocketListener: @unchecked Sendable {
     }
 }
 
+/// The other end of the socket, for the `cue-tip` command.
+enum SocketClient {
+    enum Outcome {
+        /// Nothing is listening.
+        case notRunning
+        case noAnswer
+        case answer(Data)
+    }
+
+    /// Longer than the app waits for its main thread, so its answer still arrives.
+    private static let timeout = 12
+
+    /// Sends one line and waits for the answer.
+    static func send(_ line: Data, to url: URL) -> Outcome {
+        guard let fd = SocketListener.connected(to: url.path, timeout: timeout) else { return .notRunning }
+        defer { close(fd) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        guard (try? file.write(contentsOf: line + [0x0A])) != nil,
+              let answer = try? file.readToEnd(), !answer.isEmpty else { return .noAnswer }
+        return .answer(answer)
+    }
+}
+
 extension QueueStore: SocketServerDelegate {
-    func socketServer(_ server: SocketServer, didReceive message: InboundMessage) -> SocketReply {
+    func socketServer(_ server: SocketServer, didReceive message: InboundMessage) -> CommandReply {
         guard let source = ItemSource(socketName: message.source) else { return .rejected(reason: "unsupported source") }
         enqueue(source: source,
                 hook: message.hook.flatMap(AgentHook.init(rawValue:)) ?? .stop,

@@ -1,18 +1,27 @@
 import Foundation
 
-enum ItemSource: String, Sendable, Codable { case claudeCode, codex, selection, clipboard, paste }
-/// Where an item came from: a coding agent's hooks (over the socket), or the user's own text.
+/// `.script` is text sent with `cue-tip notify` or `cue-tip say`.
+enum ItemSource: String, Sendable, Codable { case claudeCode, codex, selection, clipboard, paste, script }
+/// Where an item came from: a coding agent's hooks (over the socket), or the user's own text or scripts.
 enum SourceOrigin: Sendable { case agent, user }
 
 extension ItemSource {
     var origin: SourceOrigin {
         switch self {
         case .claudeCode, .codex: return .agent
-        case .selection, .clipboard, .paste: return .user
+        case .selection, .clipboard, .paste, .script: return .user
         }
     }
 
-    /// The `source` values the socket accepts.
+    /// The name in `cue-tip list`.
+    var commandName: String {
+        switch self {
+        case .claudeCode: return "claude-code"
+        case .codex, .selection, .clipboard, .paste, .script: return rawValue
+        }
+    }
+
+    /// The `source` values the socket accepts from hooks.
     init?(socketName: String) {
         switch socketName {
         case "claude-code": self = .claudeCode
@@ -51,14 +60,30 @@ struct RewriteResult: Sendable, Equatable, Codable {
     }
 }
 
+extension ItemSource {
+    var displayName: String {
+        switch self {
+        case .claudeCode: return "Claude Code"
+        case .codex: return "Codex"
+        case .selection: return "Selection"
+        case .clipboard: return "Clipboard"
+        case .paste: return "Pasted text"
+        case .script: return "Script"
+        }
+    }
+}
+
 struct QueueItem: Identifiable, Sendable, Equatable, Codable {
     let id: UUID
     let source: ItemSource
     /// Set only for items from an agent (`source.origin == .agent`).
     let hook: AgentHook?
     let sessionID: String?
+    /// The heading a script gave its text.
+    var title: String?
     let projectName: String?
-    /// The full working directory the hook reported (`cwd`), or nil for selection, clipboard and paste.
+    /// The full working directory the hook reported (`cwd`), or the folder a script named. Nil for
+    /// selection, clipboard and paste.
     var projectDir: String?
     let createdAt: Date
     let original: String
@@ -89,6 +114,10 @@ struct QueueItem: Identifiable, Sendable, Equatable, Codable {
         }
     }
 
+    /// What the item is about, if that is known.
+    var heading: String? { title ?? projectName }
+    var displayName: String { heading ?? source.displayName }
+
     /// First ~120 characters of the stripped original, on a single line.
     var preview: String {
         let stripped = MarkdownStrip.strip(original)
@@ -103,7 +132,9 @@ struct QueueItem: Identifiable, Sendable, Equatable, Codable {
 
 enum ReadState: Sendable, Equatable { case unread, read }
 
-enum SpokenOrigin: Sendable, Equatable { case rewrite(RewriteMode), fallbackStrip, original }
+/// `.plain` and `.fallbackStrip` are both the original without its markdown: `.plain` when no rewrite was asked for,
+/// `.fallbackStrip` when there should have been one.
+enum SpokenOrigin: Sendable, Equatable { case rewrite(RewriteMode), fallbackStrip, plain, original }
 struct SpokenText: Sendable, Equatable {
     let text: String
     let origin: SpokenOrigin
@@ -121,7 +152,7 @@ extension QueueItem {
             if let result = rewrites[selectedMode], result.state == .ready, let text = result.text {
                 return SpokenText(text: text, origin: .rewrite(selectedMode), cues: result.cues)
             }
-            return SpokenText(text: MarkdownStrip.strip(original), origin: .fallbackStrip)
+            return SpokenText(text: MarkdownStrip.strip(original), origin: rewrites[selectedMode] == nil ? .plain : .fallbackStrip)
         }
     }
 }

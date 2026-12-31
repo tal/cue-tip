@@ -241,7 +241,7 @@ final class MediaSessionController {
             return (NowPlayingClaim.defaultName, nil)
         }
         let preview = item.preview
-        return (preview.isEmpty ? NowPlayingClaim.defaultName : preview, item.projectName)
+        return (preview.isEmpty ? NowPlayingClaim.defaultName : preview, item.heading)
     }
 
     /// Without the adapter other media can't be paused, so that setting reads as off; media keys still work.

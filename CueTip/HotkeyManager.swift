@@ -71,7 +71,7 @@ struct HotkeyBinding: Codable {
         keyCode == other.keyCode && carbonModifiers == other.carbonModifiers
     }
 
-    private static let specialKeyLabels = [
+    static let specialKeyLabels = [
         kVK_Return: "↩", kVK_Escape: "⎋", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
         kVK_Tab: "⇥", kVK_Space: "Space", kVK_Home: "↖", kVK_End: "↘",
         kVK_PageUp: "⇞", kVK_PageDown: "⇟", kVK_LeftArrow: "←", kVK_RightArrow: "→",
@@ -111,13 +111,59 @@ final class HotkeyManager: ObservableObject {
     init(defaults: UserDefaults = .standard, handler: @escaping @MainActor (HotkeyAction) -> Void) {
         self.defaults = defaults
         self.handler = handler
-        overrides = defaults.data(forKey: Self.defaultsKey)
-            .flatMap { try? JSONDecoder().decode([String: Override].self, from: $0) } ?? [:]
+        overrides = Self.savedOverrides(in: defaults)
+    }
+
+    // MARK: Saved bindings, for the config file
+
+    /// Nil when the shortcut is turned off.
+    static func savedBinding(for action: HotkeyAction, in defaults: UserDefaults) -> HotkeyBinding? {
+        binding(for: action, overrides: savedOverrides(in: defaults))
+    }
+
+    /// A default that was given to another action yields to it.
+    private static func binding(for action: HotkeyAction, overrides: [String: Override]) -> HotkeyBinding? {
+        if let override = overrides[action.rawValue] { return override.binding }
+        let taken = overrides.values.contains { $0.binding?.matches(action.defaultBinding) == true }
+        return taken ? nil : action.defaultBinding
+    }
+
+    /// Saves a shortcut without registering it; nil turns it off.
+    static func saveBinding(_ binding: HotkeyBinding?, for action: HotkeyAction, in defaults: UserDefaults) {
+        var overrides = savedOverrides(in: defaults)
+        // Unchanged: keeps the label the key was recorded with, which depends on the keyboard layout.
+        if let binding, let saved = overrides[action.rawValue]?.binding, saved.matches(binding) { return }
+        overrides[action.rawValue] = override(binding, for: action)
+        save(overrides, in: defaults)
+    }
+
+    /// Nil for the default, which is not saved.
+    private static func override(_ binding: HotkeyBinding?, for action: HotkeyAction) -> Override? {
+        if let binding, action.defaultBinding.matches(binding) { return nil }
+        return Override(binding: binding)
+    }
+
+    /// Takes up shortcuts that were saved with `saveBinding`.
+    func reload() {
+        unregisterAll()
+        overrides = Self.savedOverrides(in: defaults)
+        registerBindings()
+    }
+
+    private static func savedOverrides(in defaults: UserDefaults) -> [String: Override] {
+        defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode([String: Override].self, from: $0) } ?? [:]
+    }
+
+    private static func save(_ overrides: [String: Override], in defaults: UserDefaults) {
+        if overrides.isEmpty {
+            defaults.removeObject(forKey: defaultsKey)
+        } else if let encoded = try? JSONEncoder().encode(overrides) {
+            defaults.set(encoded, forKey: defaultsKey)
+        }
     }
 
     func binding(for action: HotkeyAction) -> HotkeyBinding? {
-        if let override = overrides[action.rawValue] { return override.binding }
-        return action.defaultBinding
+        Self.binding(for: action, overrides: overrides)
     }
 
     func isRegistered(_ action: HotkeyAction) -> Bool { registrations[action] != nil }
@@ -159,6 +205,7 @@ final class HotkeyManager: ObservableObject {
         unregister(action)
         overrides[action.rawValue] = Override(binding: nil)
         saveOverrides()
+        registerBindings()  // A default that had yielded to this shortcut is free again.
     }
 
     func restoreDefaults() {
@@ -194,18 +241,13 @@ final class HotkeyManager: ObservableObject {
         }
         unregister(action)
         registrations[action] = registration
-        overrides[action.rawValue] = action.defaultBinding.matches(binding) ? nil : Override(binding: binding)
+        overrides[action.rawValue] = Self.override(binding, for: action)
         saveOverrides()
+        registerBindings()
         cancelRecording()
     }
 
-    private func saveOverrides() {
-        if overrides.isEmpty {
-            defaults.removeObject(forKey: Self.defaultsKey)
-        } else if let encoded = try? JSONEncoder().encode(overrides) {
-            defaults.set(encoded, forKey: Self.defaultsKey)
-        }
-    }
+    private func saveOverrides() { Self.save(overrides, in: defaults) }
 
     private func unregister(_ action: HotkeyAction) {
         if let registration = registrations.removeValue(forKey: action) { UnregisterEventHotKey(registration.ref) }

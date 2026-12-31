@@ -6,6 +6,7 @@ final class AppCoordinator {
     let rewrites: RewriteService
     let playback: PlaybackController
     let bar: FloatingBarController
+    let config = ConfigStore()
 
     private let socketServer: SocketServer
     /// Media keys while reading, and pausing and resuming other apps' audio.
@@ -22,6 +23,8 @@ final class AppCoordinator {
     }
     private var storeToken: ObservationToken?
     private var finishObserver: NSObjectProtocol?
+    private var configObserver: NSObjectProtocol?
+    private lazy var commands = CommandHandler(coordinator: self)
     private var responseStack: ResponseStackController?
     /// Made in `start()`, so a duplicate launch that hands off never checks for updates.
     private(set) var updates: UpdateController?
@@ -32,6 +35,8 @@ final class AppCoordinator {
     }()
 
     init() {
+        // Before anything reads a setting. A second copy is about to hand off, and leaves the settings to the first.
+        if SocketServer.ownership() == .free { config.launch() }
         let store = QueueStore(history: .standard)
         self.store = store
         self.rewrites = RewriteService(store: store)
@@ -45,6 +50,10 @@ final class AppCoordinator {
         rewrites.start()
 
         socketServer.delegate = store
+        socketServer.onCommand = { [weak self] request in self?.commands.handle(request) ?? .rejected(reason: "busy") }
+        configObserver = NotificationCenter.default.addObserver(forName: .configRead, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.configWasRead() }
+        }
         do {
             switch try socketServer.start() {
             case .listening(let url):
@@ -58,6 +67,12 @@ final class AppCoordinator {
             NSLog("cue-tip: socket server failed to start: %@", error.localizedDescription)
         }
 
+        if config.phase == .waiting {
+            // The other copy was there in `init` but quit since, so this one is the app after all.
+            config.launch()
+            configWasRead()
+        }
+
         hotkeys.registerBindings()
         // After the hand-off check, so an instance that quits early never claims Now Playing.
         media.start(onTogglePlayPause: { [weak self] in self?.playPauseFromHotkey() })
@@ -65,14 +80,18 @@ final class AppCoordinator {
         let updates = UpdateController(playback: playback)
         self.updates = updates
         statusItem = StatusItemController(coordinator: self, hotkeys: hotkeys, updates: updates)
-        responseStack = ResponseStackController(store: store, playback: playback, bar: bar)
+        let responseStack = ResponseStackController(store: store, playback: playback, bar: bar)
+        responseStack.onClear = { [weak self] ids in self?.commands.cancelReading(of: ids) }
+        self.responseStack = responseStack
+        bar.onDismiss = { [weak self] in self?.commands.cancelReading() }
         updates.start()
 
         storeToken = store.addObserver { [weak self] change in
             guard let self, case .inserted(let id) = change, let item = self.store.item(id) else { return }
             switch item.source {
-            case .claudeCode, .codex, .paste: self.enqueueSound?.stop(); self.enqueueSound?.play()
-            case .selection, .clipboard: break
+            case .claudeCode, .codex, .paste: self.playArrivalSound()
+            // A script's text can be read at once, so `CommandHandler` decides.
+            case .selection, .clipboard, .script: break
             }
         }
 
@@ -85,6 +104,34 @@ final class AppCoordinator {
                 MainActor.assumeIsolated { self?.advanceAfterNaturalFinish(of: finished) }
             }
         }
+    }
+
+    // MARK: Config file
+
+    func readConfig() -> CommandReply {
+        do {
+            let lines = try config.read() + ["Read \(ConfigFile.settings.displayPath)"]
+            return .done(lines.joined(separator: "\n"))
+        } catch {
+            return .rejected(reason: error.localizedDescription)
+        }
+    }
+
+    func writeConfig() -> CommandReply {
+        do {
+            try config.write()
+            return .done("Wrote \(ConfigFile.settings.displayPath)")
+        } catch {
+            return .rejected(reason: error.localizedDescription)
+        }
+    }
+
+    /// Everything that keeps its own copy of a setting takes the new one. The rest reads `UserDefaults` when it needs to.
+    private func configWasRead() {
+        playback.reloadSettings()
+        bar.glassSettingsStore.reload()
+        hotkeys.reload()
+        if let updates, updates.schedule != .saved { updates.schedule = .saved }
     }
 
     // MARK: Auto-advance
@@ -119,8 +166,10 @@ final class AppCoordinator {
     /// Quit step one, before AppKit terminates: stops speech, then returns what still has to happen off the main
     /// thread before the app goes (playing other media again), or nil when nothing does.
     func prepareForQuit() -> (@Sendable () async -> Void)? {
+        // From here on a script gets "not running" instead of an answer from an app that is about to go.
+        socketServer.stop()
         // Stops playback itself before resuming other media, so that media never plays over cue-tip's speech.
-        media.shutdown()
+        return media.shutdown()
     }
 
     func shutdown() {
@@ -131,6 +180,9 @@ final class AppCoordinator {
         hotkeys.unregisterAll()
         responseStack?.shutdown()
         store.flush()
+        config.shutdown()
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
         if let finishObserver { NotificationCenter.default.removeObserver(finishObserver) }
         finishObserver = nil
     }
@@ -142,8 +194,12 @@ final class AppCoordinator {
         historyWindow.show(nil)
     }
 
+    func openHistory() {
+        historyWindow.show(.history)
+    }
+
     func makeSettingsViewController() -> SettingsViewController {
-        SettingsViewController(playback: playback, hotkeys: hotkeys, glass: bar.glassSettingsStore, updates: updates,
+        SettingsViewController(playback: playback, hotkeys: hotkeys, glass: bar.glassSettingsStore, updates: updates, config: config,
                                showGlassTuning: { [weak bar] in bar?.showGlassTuning() })
     }
 
@@ -154,10 +210,18 @@ final class AppCoordinator {
         updates.presentPrompt()
     }
 
-    /// When "Clear All and Pause" on a response card ends, or nil if cards aren't paused.
+    /// When a pause of the response cards ends, or nil if cards aren't paused.
     var responseCardsPausedUntil: Date? { responseStack?.pausedUntil }
 
     func resumeResponseCards() { responseStack?.resumeCards() }
+    func pauseResponseCards(for duration: TimeInterval) { responseStack?.pause(for: duration) }
+    func clearResponseCard(_ id: UUID) { responseStack?.clear(id) }
+    func clearAllResponseCards() { responseStack?.clearAll() }
+
+    func playArrivalSound() {
+        enqueueSound?.stop()
+        enqueueSound?.play()
+    }
 
     /// Settings live in the history window, behind the button at the bottom of its sidebar.
     func openSettings() {
@@ -170,7 +234,7 @@ final class AppCoordinator {
         switch action {
         case .playPause: playPauseFromHotkey()
         case .skip: playback.skip()
-        case .stop: playback.stop()
+        case .stop: stop()
         case .readSelection: readSelection()
         case .readClipboard: readClipboard()
         case .toggleFloatingBar: bar.toggle()
@@ -180,7 +244,20 @@ final class AppCoordinator {
         }
     }
 
+    /// Stops reading, and text from a script that was about to be read.
+    func stop() {
+        commands.cancelReading()
+        playback.stop()
+    }
+
     func playPauseFromHotkey() {
+        if playPause() == .nothingToPlay { NSSound.beep() }
+    }
+
+    enum PlayPauseResult { case handled, nothingToPlay }
+
+    /// Pauses or resumes the current item. With none, plays the one selected in History, else the newest waiting one.
+    func playPause() -> PlayPauseResult {
         if playback.currentItemID != nil {
             playback.togglePlayPause()
         } else if let id = historyWindowSelection, store.item(id) != nil {
@@ -191,8 +268,9 @@ final class AppCoordinator {
         } else if let paused = store.items.last(where: { $0.playState == .paused && !store.restoredIDs.contains($0.id) }) {
             playback.resume(paused.id)
         } else {
-            NSSound.beep()
+            return .nothingToPlay
         }
+        return .handled
     }
 
     /// The item selected in the history window, if it has been opened and shows an item.

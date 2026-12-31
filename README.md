@@ -47,7 +47,7 @@ Response-card controls on the same panel:
 | Peek width (pt) | 30–160 (68) | How much of a tucked card stays on screen (68 keeps the 30pt icon visible) |
 | Card width (pt) | 280–440 (340) | Width of an open card |
 
-- Changes apply live and are saved in `UserDefaults` under `glass.*` keys.
+- Changes apply live and are saved in [config.toml](#config-file) under `[glass]`.
 - **Reset** restores the defaults. **Copy values** copies the current values as Swift constants.
 
 ## Reading pane
@@ -69,9 +69,101 @@ The floating bar shows the spoken text over the glass. The spoken line stays on 
 - When new text replaces text already showing, a wiper blade swings in an arc (pivoted about 1.25 pane heights below the pane, like a windscreen wiper) taking the old text off left to right, then putting the new text on right to left (about half a second each). Audio is not delayed. Reduce Motion, or glass that is not rendering, swaps the text at once.
 - After an item finishes or is stopped, the pane collapses to the grip pill after 15 seconds by default. It shrinks around the grip and keeps its top edge, unless it sits against a screen edge or in a corner: then it folds into that edge or corner. Change this in **Settings → Playback → Collapse Reading Pane** (5 seconds to 5 minutes, or never). It waits while the pointer is over the pane, and opens again when the next item starts.
 
+## Config file
+
+Settings are in `~/.config/cue-tip/config.toml`, and API keys in `~/.config/cue-tip/secrets.toml`. cue-tip creates `config.toml` the first time it opens, with every setting and its choices in comments. **Settings → Playback → Config File** shows any problem with the files, and keys that were ignored.
+
+- A change made in the app is written to the file about half a second later. Comments, key order and settings cue-tip doesn't know stay as they are.
+- After editing a file yourself, run `cue-tip config read` or click **Reload**. cue-tip also reads both files when it opens, but it does not watch them.
+- A setting left out of `config.toml` has its default value.
+- A file with a mistake is not used at all: cue-tip keeps its current settings and reports each problem with its line.
+- Shortcuts look like `"ctrl+opt+cmd+p"`, or `"none"` for no shortcut. The same shortcut twice in the file is a mistake. If you give an action the default of one that the file leaves out, that one has no shortcut. Keys are named by their place on a US keyboard.
+- Window positions, voice lists, project colours and the updater's memory belong to one Mac, so they stay in `UserDefaults`.
+- The files hold plain TOML values only. Arrays, inline tables, dates and multi-line strings are errors.
+- Older versions kept everything in `UserDefaults`. The first launch copies the settings, and moves the API keys to `secrets.toml`, so an older version opened afterwards has no keys.
+
+### From a script
+
+`cue-tip config read` uses the files' settings and API keys at once. `cue-tip config write` writes every setting to `config.toml`, replacing edits there that were not read. If cue-tip is not running, `read` only checks the files, and `write` only checks that `config.toml` is there. See [Command line](#command-line) for how to install the command.
+
+For example, in `~/.config/chezmoi/chezmoi.toml`:
+
+```toml
+[hooks.apply.post]
+command = "cue-tip"
+args = ["config", "read"]
+
+[hooks.re-add.pre]
+command = "cue-tip"
+args = ["config", "read"]
+```
+
+The second one is `read` too, because `write` would replace an edit you made to the file by hand. Changes made in the app are already in the file.
+
+Don't add `secrets.toml` to a dotfiles repo as it is: use `chezmoi add --encrypt`, or a template that gets the keys from a password manager.
+
+The tests run without Xcode:
+
+```sh
+swiftc CueTip/Config/{TOMLDocument,ConfigFile,ConfigSetting,HotkeyText}.swift CueTip/HotkeyManager.swift Tests/ConfigTests.swift -o /tmp/cue-tip-config-tests && /tmp/cue-tip-config-tests
+```
+
+`CUETIP_CONFIG_DIR` makes the app and the command use another folder.
+
+## Command line
+
+The app's own executable is the `cue-tip` command. Put it on your `PATH`:
+
+```sh
+ln -s /Applications/cue-tip.app/Contents/MacOS/cue-tip ~/.local/bin/cue-tip
+```
+
+```sh
+cue-tip notify --title Deploy "The site is live."
+make test 2>&1 | tail -1 | cue-tip notify --project . --speak
+cue-tip open say "Opens cue-tip first if it has to."
+cue-tip status --json | jq -r .state.playback
+```
+
+| Command | What it does |
+|---|---|
+| `notify [text]` | Puts up a card. `--title` is its heading, `--project <folder>` shows it under that project, `--speak` also reads it. |
+| `say [text]` | Reads text now, like Read Clipboard. What was being read is left paused. |
+| `read clipboard`, `read selection` | The same as the hotkeys |
+| `play [id]` | Plays an item from where it was left. Without an ID: resumes, or plays what the Play hotkey would. |
+| `pause`, `toggle`, `skip`, `stop` | `pause` and `stop` also succeed when nothing is playing. Both also cancel text waiting for its rewrite. An item that is still loading stops, and `play` starts it again. |
+| `speed [0.75-3]` | Shows or sets the speed, in steps of 0.25 |
+| `status` | What is playing, the speed, voice, unread count, pane and cards |
+| `list [--unread] [--limit <1-200>]` | History, newest first (20 items). The start of an ID is enough for `play` and `dismiss`. |
+| `dismiss <id>`, `dismiss --all` | Clears cards. The items stay in History. |
+| `cards pause [minutes]`, `cards resume` | No cards for a while (5 minutes). Unlike the card menu, it leaves the cards already showing. |
+| `pane show`, `pane hide` | The reading pane. Hiding it also stops reading, and the item keeps its place. |
+| `open history`, `open settings` | Opens the window, and cue-tip if needed |
+| `check-updates`, `quit` | As in the menu bar menu. `quit` waits until cue-tip is gone. |
+| `config read`, `config write` | See [Config file](#config-file) |
+
+- **When cue-tip is not running**, commands fail with exit status `69`. Put `open` before any command to open cue-tip in the background first, as in `cue-tip open notify "Done"`. `cue-tip open` alone only makes sure it is running.
+- `notify` and `say` take their text from standard input when none is given. Put `--` before text that starts with a dash.
+- Text is read as written, without its markdown. `--rewrite` makes it speakable with Claude first, and reading waits for that.
+- `notify --speak` never interrupts: while something is being read or paused, or cards are paused, the text waits like any other.
+- `--json` prints the app's answer as one line of JSON.
+- The exit status is `0` when it worked, `1` when it did not (with the reason on stderr), `64` for wrong usage and `69` when cue-tip is not running.
+
+A script can also ask the app without the command. Send one line of JSON to its socket, and it answers with one: a `status` of `done`, or `rejected` with a `reason`. The commands and fields are in `CueTip/Command/CommandRequest.swift`.
+
+```sh
+echo '{"version":1,"command":"notify","text":"Done","title":"Deploy"}' | /usr/bin/nc -w 5 -U ~/Library/Application\ Support/CueTip/cuetip.sock
+```
+
+The tests run without Xcode:
+
+```sh
+swiftc CueTip/Command/{CommandRequest,CommandArguments,CommandOutput,MainThreadCall}.swift CueTip/{QueueModel,MarkdownStrip,SpeechMarkup}.swift Tests/CommandTests.swift -o /tmp/cue-tip-command-tests && /tmp/cue-tip-command-tests
+```
+
 ## API keys
 
-Open cue-tip’s menu bar icon and choose **Settings…**. In **Speech**, select **Inworld**, **Inworld Flash** (same key), **Cartesia**, **ElevenLabs** or **Gemini** (**Gemini Flash-Lite** uses the same key), paste its key and click **Save**. The **Anthropic API key** for Speakable rewrites is in **Playback → Speakable Rewrites**. The fields mask the keys, and cue-tip stores them in its local `UserDefaults` preferences. New requests pick up saved changes immediately.
+Open cue-tip’s menu bar icon and choose **Settings…**. In **Speech**, select **Inworld**, **Inworld Flash** (same key), **Cartesia**, **ElevenLabs** or **Gemini** (**Gemini Flash-Lite** uses the same key), paste its key and click **Save**. The **Anthropic API key** for Speakable rewrites is in **Playback → Speakable Rewrites**. The fields mask the keys, and cue-tip stores them in `~/.config/cue-tip/secrets.toml`, which only you can read (mode `600`). New requests pick up saved changes immediately.
 
 To remove a saved key, clear its field and click **Remove**. For an empty field, the bundled helper still checks its environment for `INWORLD_API_KEY`, `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`, then checks the existing `.env` files. Kokoro, Siri and System Voice need no key. When the selected speech model cannot speak (no key, no quota, offline, Kokoro not downloaded), the System Voice takes over from that point and the floating bar says why. Your selected model does not change. Without an Anthropic key, playback uses locally stripped text when a rewrite is unavailable.
 
@@ -87,19 +179,19 @@ Each queued response gets a card of the reading pane's rainy glass that slides i
 - A new arrival never starts playing by itself when idle.
 - Every card shows a round **×** at its top left, even tucked. It stays in the same place on screen when the card slides out, so it's always where you last saw it. Hovering near it doesn't slide the card out, and a tucked card opens once the pointer rests on it for a moment. Click it to clear that card. Press and hold it for a menu: **Clear This One**, **Clear All**, or **Clear All and Pause for 5 Minutes**. Cleared responses stay in History; a card returns only if you play the response again and pause it partway. While paused, new responses get no card (even after the pause ends), and the menu bar menu shows **Resume Response Cards** to end the pause early. VoiceOver offers the same three as actions on the card.
 - Keyboard: **⌃⌥⌘R** focuses the newest card (beeps if there are none). Up/Down move between cards, Return or Space opens, Delete clears the focused card, Escape gives up focus.
-- **Auto-Advance to Next Response** (**Settings → Playback**, off by default): when a response finishes naturally (not skip or stop), the oldest unplayed item opens next, else the oldest paused one. Saved in `UserDefaults` as `autoAdvance` (`on` / `off`).
+- **Auto-Advance to Next Response** (**Settings → Playback**, off by default): when a response finishes naturally (not skip or stop), the oldest unplayed item opens next, else the oldest paused one. Saved in [config.toml](#config-file) as `playback.auto_advance` (`on` / `off`).
 - Project colours and thread labels are saved in `UserDefaults` under `responseCards.palette`. The turn colour cycle starts fresh when the app restarts.
 - The Card tunables are in the glass tuning panel (see above).
 
 ## History
 
-**Open cue-tip…** in the menu bar menu opens the History window. Its sidebar has **History** at the top (with the unread count) and **Settings** at the bottom. History lists everything cue-tip has received (Claude and Codex turns, selections, clipboard and pasted text) in one flat list, newest first, on the right.
+**Open cue-tip…** in the menu bar menu opens the History window. Its sidebar has **History** at the top (with the unread count) and **Settings** at the bottom. History lists everything cue-tip has received (Claude and Codex turns, selections, clipboard and pasted text, and text sent with the `cue-tip` command) in one flat list, newest first, on the right.
 
 - History is saved to `~/Library/Application Support/by.tal.cue-tip/history.json` and kept across launches until you remove items. If the file can't be read, cue-tip moves it aside as `history.unreadable-<time>.json` and starts empty.
 - Anything you have started counts as read, whether you finished it or paused partway. Read rows are dimmed. Unread rows have an accent dot; paused rows a small pause glyph.
 - Click a row to play it in voices-in-my-head, which shows the text. Click the playing row again to pause it, and once more to resume. Arrow keys only move the selection; Return plays it, Delete removes it. Right-click for **Play**, **Play from Start**, **Full Rewrite / Summary**, **Speakable / Original Text**, **Retry Rewrite** (or **Rewrite with Claude**), **Copy Text**, **Mark as Read / Unread** and **Remove from History**.
 - Items from earlier launches don't get response cards, and Auto-Advance skips them. A rewrite still in progress at quit shows as failed with **Retry**.
-- **Paste text to listen to** is a full-width box above the list. **Add** (⌘↩) adds it. With **Make speakable with Claude** checked, the text goes through the Speakable rewrite like everything else. Unchecked, it is read with its formatting removed. Saved in `UserDefaults` as `history.pasteRewrite`.
+- **Paste text to listen to** is a full-width box above the list. **Add** (⌘↩) adds it. With **Make speakable with Claude** checked, the text goes through the Speakable rewrite like everything else. Unchecked, it is read with its formatting removed. Saved in [config.toml](#config-file) as `history.paste`.
 - **Settings** at the bottom of the sidebar swaps the right side for the Speech, Playback, Notifications, Key Bindings and Updates panes. There is no separate Settings window: **Settings…** (⌘,) opens this window on Settings.
 
 ## Menu bar
